@@ -16,12 +16,12 @@ s.draw(progress(0), 4, 0.02); // the first frame settles shadows
 
 Object.assign(window, {
   piece: (i: number) => {
-    const out = sheet(STRIP.wide, STRIP.tall);
-    for (let y = 0; y < STRIP.tall; y += SLICE) {
+    const out = sheet(STRIP.wide, STRIP.tall + 2 * STRIP.spare); // spare is one slice, so neighbours repeat exactly the same rows
+    for (let y = -STRIP.spare; y < STRIP.tall + STRIP.spare; y += SLICE) {
       const at = STRIP.from + i * PIECE + (STRIP.tall - y - SLICE / 2) / STRIP.rows;
       s.draw(progress(at), 4, 0.02);
       // Each row is moved so the road runs straight up the picture. The page bends it back.
-      for (let r = 0; r < SLICE; r++) { const row = at + (SLICE / 2 - r - 0.5) / STRIP.rows; out.drawImage(canvas, 0, innerHeight / 2 - SLICE / 2 + r, STRIP.wide, 1, (centre(at) - centre(row)) * STRIP.scale, y + r, STRIP.wide, 1); }
+      for (let r = 0; r < SLICE; r++) { const row = at + (SLICE / 2 - r - 0.5) / STRIP.rows; out.drawImage(canvas, 0, innerHeight / 2 - SLICE / 2 + r, STRIP.wide, 1, (centre(at) - centre(row)) * STRIP.scale, y + r + STRIP.spare, STRIP.wide, 1); }
     }
     return png(out);
   },

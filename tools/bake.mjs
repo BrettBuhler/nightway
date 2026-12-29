@@ -19,7 +19,7 @@ await Promise.all([0, 1, 2].map(async (k) => {
   for (let i; (i = pieces.shift()) !== undefined; ) {
     if (only && !only.includes(i)) continue;
     const shot = await get('piece', i), { size } = await sharp(shot).avif({ quality: 50, effort: 6 }).toFile(`src/strip/${String(i).padStart(2, '0')}.avif`); total += size; console.log(i, size >> 10, 'KB');
-    small[i] = await sharp(shot).resize(74, 80).raw().removeAlpha().toBuffer();
+    small[i] = await sharp(shot).extract({ left: 0, top: 32, width: 1176, height: 1280 }).resize(74, 80).raw().removeAlpha().toBuffer();
   }
 }));
 if (!only) { const m = await sharp(Buffer.concat(small.slice().reverse()), { raw: { width: 74, height: 80 * 16, channels: 3 } }).avif({ quality: 50, effort: 7 }).toFile('src/strip/small.avif'); console.log('small', m.size, 'B'); }

@@ -142,6 +142,20 @@ if (SITE.startsWith('http')) {
     const mins = (t) => { const [, h, m] = t.match(/(\d+):(\d+)/); return (h % 12) * 60 + +m; }; assert(Math.abs(mins(await page.textContent('time')) - mins(was)) < 12, `${was} became ${await page.textContent('time')}`);
     assert(await page.evaluate(() => performance.getEntriesByType('resource').some((r) => /scene/.test(r.name)))); assert.deepEqual(bad, []);
   };
+  tests['no line shows between road pieces, even if a phone spoils their edges'] = async (keep) => {
+    const page = await browser.newPage(phone); keep(page); let spoiled = 0;
+    await page.route(/assets\/\d\d-.*\.avif/, async (r) => { // paint the outer rows yellow
+      const body = Buffer.from(await (await fetch(r.request().url())).arrayBuffer()), { width, height } = await sharp(body).metadata(), bar = await sharp({ create: { width, height: 16, channels: 3, background: '#e8c020' } }).png().toBuffer();
+      spoiled++; await r.fulfill({ contentType: 'image/webp', body: await sharp(body).composite([{ input: bar, left: 0, top: 0 }, { input: bar, left: 0, top: height - 16 }]).webp({ quality: 90, effort: 0 }).toBuffer() });
+    });
+    await page.goto(SITE); await page.waitForSelector('main[data-ready=true]', { state: 'attached' });
+    for (const s of [721, 2846, 7096, 14533]) { // a join is in the middle of the screen at each of these
+      await page.evaluate((s) => scrollTo(0, ((s - 330) / 14610) * (document.querySelector('main').offsetHeight - innerHeight)), s); await page.waitForTimeout(1800);
+      const { data: d, info: { width: w, height: h } } = await sharp(await page.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      for (let y = 300; y < h - 60; y++) { let n = 0; for (let x = 0; x < w; x += 3) { const k = (y * w + x) * 3; if (d[k] - d[k + 2] > 70 && d[k + 1] - d[k + 2] > 50) n++; } assert(n < w / 3 * 0.8, `a yellow line at ${s}, row ${y}`); }
+    }
+    assert(spoiled > 6, `${spoiled} pieces spoiled`);
+  };
   tests['a phone with no signal shows a rough street, then sharpens it'] = async (keep) => {
     const page = await browser.newPage(phone); keep(page); let down = true, tries = 0;
     await page.route(/assets\/(0[4-9]|1\d)-.*\.avif/, (r) => { tries++; return down ? r.abort() : r.continue(); });

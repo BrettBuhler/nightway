@@ -7,6 +7,8 @@ export const STRIP = {
   scale: 1.25, rows: 1.25 * COS,
   /** Each piece, in pixels. */
   wide: 1176, tall: 1280, pieces: 16,
+  /** Extra rows at each end of a piece, repeated from its neighbours and never shown: some phones spoil the outermost rows of a picture. */
+  spare: 32,
   /** Where the first piece starts along the road. */
   from: -60,
   /** Distance from the van to the middle of the screen. */

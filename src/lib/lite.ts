@@ -21,7 +21,7 @@ export const startLite = (s: number) => { const [a, b] = span(s); for (let i = a
 const common = /* glsl */ `#version 300 es
 precision highp float;
 uniform vec2 uRes; uniform float uZoom, uS, uCam, uTime; uniform sampler2D tSmall;
-const float LEAN = ${LEAN.toFixed(6)}, PIECE = ${PIECE.toFixed(4)}, FROM = ${STRIP.from.toFixed(1)}, PIECES = ${STRIP.pieces.toFixed(1)}, ACROSS = ${(STRIP.wide / STRIP.scale).toFixed(3)};
+const float LEAN = ${LEAN.toFixed(6)}, PIECE = ${PIECE.toFixed(4)}, FROM = ${STRIP.from.toFixed(1)}, PIECES = ${STRIP.pieces.toFixed(1)}, ACROSS = ${(STRIP.wide / STRIP.scale).toFixed(3)}, SPARE = ${(STRIP.spare / (STRIP.tall + 2 * STRIP.spare)).toFixed(6)};
 float centre(float s) { return smoothstep(900.0, 2600.0, s) * (120.0 * sin(s / 870.0) + 80.0 * sin(s / 2150.0)); }
 vec3 small(vec2 p) { return textureLod(tSmall, vec2((p.x - centre(p.y)) / ACROSS + 0.5, 1.0 - (p.y - FROM) / (PIECE * PIECES)), 0.0).rgb; }
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -34,7 +34,7 @@ const ground = [`${common}void main() { gl_Position = vec4(vec2(gl_VertexID == 1
 uniform sampler2D tA, tB, tC; uniform vec3 uGot; uniform float uFirst, uNight, uBrake, uHaze; uniform vec4 uVan; out vec4 o;
 void main() {
   float s = uS + (gl_FragCoord.y - 0.5 * uRes.y) / (uZoom * LEAN), x = (gl_FragCoord.x - 0.5 * uRes.x) / uZoom + uCam;
-  float f = (s - FROM) / PIECE, i = floor(f), k = i - uFirst; vec2 q = vec2((x - centre(s)) / ACROSS + 0.5, 1.0 - (f - i));
+  float f = (s - FROM) / PIECE, i = floor(f), k = i - uFirst; vec2 q = vec2((x - centre(s)) / ACROSS + 0.5, mix(1.0 - SPARE, SPARE, f - i));
   float got = k < 0.5 ? uGot.x : k < 1.5 ? uGot.y : uGot.z; vec3 c = got < 1.0 ? small(vec2(x, s)) : vec3(0.0);
   if (got > 0.0) c = mix(c, k < 0.5 ? textureLod(tA, q, 0.0).rgb : k < 1.5 ? textureLod(tB, q, 0.0).rgb : textureLod(tC, q, 0.0).rgb, got);
   c *= c; // to light
