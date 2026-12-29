@@ -21,7 +21,7 @@ No menu bar. A small clock in the corner reads 9:52 PM.
 | **Light** | `#FFB347` street lamps, `#FFF1CF` headlights, `#E5484D` tail lights |
 | **Dawn** | `#F7B79B` peach, `#FCE9D4` pale sun, `#8FB08C` fields |
 | **Type** | Overpass, based on North American road signs. Overpass Mono for times and distances |
-| **Drawing style** | Flat shapes, crisp edges, long soft shadows. Cut paper, not realistic |
+| **Drawing style** | Photoreal, like drone footage: scanned surfaces, real lights and shadows, wet roads, snow |
 | **Movement** | Everything follows scroll. The van leans into turns and brakes when you stop |
 
 **Avoid:** neon cyberpunk, 3D, a map-app look.
@@ -62,12 +62,12 @@ Three details sell it: rain streaks that show only inside the light, windows swi
 | Tool | Why |
 |---|---|
 | Svelte 5 with Vite | Small output, and good at tying numbers to the page |
-| PixiJS 8 | Fast 2D drawing, with the multiply and add blending the light needs |
+| three.js | Real 3D light, shadows and reflective surfaces |
 | GSAP ScrollTrigger | One timeline from 0 to 1 drives the clock, van, camera and light |
 | SVG, drawn in Figma or Affinity | Buildings, trees and cars, turned into image sheets |
 | HTML for all real text | Stays sharp and readable by screen readers |
 
-**Rejected:** Three.js. A flat view from above is the style, and 3D would double the art work.
+**Changed:** the first build was flat 2D in PixiJS. It moved to three.js when the style became photoreal.
 
 ## Artwork to make
 

@@ -11,7 +11,7 @@ const open = async (width, height, extra = {}) => {
   page.on('console', (m) => m.type() === 'error' && bad.push(m.text()));
   page.on('request', (r) => /^https?:/.test(r.url()) && bad.push('network: ' + r.url()));
   await page.goto('file://' + resolve('dist/index.html'));
-  await page.waitForFunction(() => document.querySelector('#how').style.transform !== '' || document.querySelector('#intro').style.transform !== '');
+  await page.waitForSelector('main[data-ready=true]', { state: 'attached', timeout: 60000 });
   return { page, bad };
 };
 const inView = (page, sel) => page.locator(sel).evaluate((el) => { const r = el.getBoundingClientRect(); return r.left >= -2 && r.right <= innerWidth + 2 && r.top >= 0 && r.bottom <= innerHeight; });
@@ -69,9 +69,27 @@ const tests = {
     }
   },
 };
+tests['still when motion is reduced'] = async () => {
+  const { page, bad } = await open(1000, 640, { reducedMotion: 'reduce' });
+  await page.waitForTimeout(1200);
+  const a = await page.screenshot(); await page.waitForTimeout(700);
+  assert(a.equals(await page.screenshot()), 'nothing moves on its own');
+  assert.deepEqual(bad, []);
+};
+tests['readable without graphics'] = async () => {
+  const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  await page.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, ...a) { return k.startsWith('webgl') ? null : get.call(this, k, ...a); }; });
+  await page.goto('file://' + resolve('dist/index.html'));
+  await page.waitForSelector('main.failed');
+  assert(await page.locator('h1').isVisible() && await page.locator('#prices').isVisible() && await page.locator('.curtain').count() === 0);
+};
 let failed = 0;
-await Promise.all(Object.entries(tests).map(async ([name, run]) => {
-  try { await run(); console.log('pass', name); } catch (e) { failed++; console.log('FAIL', name, String(e.message).slice(0, 400)); }
+const queue = Object.entries(tests).filter(([name]) => !process.argv[2] || name.includes(process.argv[2])); // two at a time, so pages don't starve each other
+await Promise.all([0, 1].map(async () => {
+  for (let next; (next = queue.shift());) {
+    const [name, run] = next;
+    try { await run(); console.log('pass', name); } catch (e) { failed++; console.log('FAIL', name, String(e.message).slice(0, 400)); }
+  }
 }));
 await browser.close();
 process.exit(failed ? 1 : 0);

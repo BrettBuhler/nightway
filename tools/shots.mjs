@@ -11,7 +11,9 @@ await Promise.all(list.map(async ([name, w, h, at]) => {
   page.on('pageerror', (e) => console.log(name, 'pageerror', e.message));
   page.on('request', (r) => /^https?:/.test(r.url()) && console.log(name, 'NETWORK', r.url()));
   await page.goto('file://' + resolve('dist/index.html'));
-  await page.waitForTimeout(1500);
+  const t0 = Date.now();
+  await page.waitForSelector('main[data-ready=true], main.failed', { timeout: 60000, state: 'attached' }).catch(() => console.log(name, 'never ready'));
+  const load = Date.now() - t0;
   // Position is #0 to #1 along the drive, @distance on the road, or the id of a sign.
   await page.evaluate((at) => {
     const drive = document.querySelector('main').offsetHeight - innerHeight;
@@ -20,8 +22,8 @@ await Promise.all(list.map(async ([name, w, h, at]) => {
     const el = document.getElementById(at);
     scrollTo(0, at === 'book' ? el.getBoundingClientRect().top + scrollY : parseFloat(el.style.top) - innerHeight / 2);
   }, at);
-  await page.waitForTimeout(2500);
+  await page.waitForTimeout(+(process.env.SETTLE ?? 4500));
   await page.screenshot({ path: `shots/${name}.png` });
-  console.log(name, await page.textContent('time'));
+  console.log(name, 'loaded in', load, 'ms', await page.textContent('time'));
 }));
 await browser.close();

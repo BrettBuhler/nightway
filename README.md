@@ -28,17 +28,27 @@ Every word is in `src/content.ts`. Four places hold it:
     npm test           # clicks through the built page
     npm run shots      # screenshots of the build (set BROWSER_PATH if you don't use Brave)
 
-## How the light works
+## How the picture works
 
-1. The ground is drawn in full daylight colours.
-2. A second image holds only light: sky, lamps, headlights, brake lights.
-3. A shader multiplies them and adds the shine of a wet road.
-4. Buildings lean away from the middle of the screen by height, as they would from straight above.
+- Real 3D in three.js, seen from a virtual drone. Surfaces are photo-scanned; vehicles, buildings and weather are made in code
+- Street lamps, headlights, moon and sun are real lights with shadows. Rain wets the road, fills puddles and rings them. Snow settles on whatever faces up
+- Trees are stacks of slices cut from scanned models, so they keep their depth and sway
+- The lens adds glow, motion blur and grain. It softens the picture if a machine can't keep up
+- With reduced motion on, the page only redraws when you scroll. With no graphics, the copy reads as a normal page
+
+Files:
 
 - `src/App.svelte`: header, signs, scrolling
 - `src/Morning.svelte`: booking section
 - `src/lib/road.ts`: the route
-- `src/lib/sky.ts`: colours and clock through the night
-- `src/lib/town.ts`: everything drawn
-- `src/lib/scene.ts`: light, camera and each frame
-- `src/lib/shaders.ts`: shaders
+- `src/lib/sky.ts`: light, weather and clock through the night
+- `src/lib/materials.ts`: surfaces, and what rain and snow do to them
+- `src/lib/town.ts`: everything that stands still
+- `src/lib/vehicles.ts`: the van and traffic
+- `src/lib/air.ts`: rain, snow, steam, mist, spray, birds
+- `src/lib/bloom.ts`: glow
+- `src/lib/scene.ts`: camera, lights and each frame
+
+## Credits
+
+Scanned materials and tree models are from [Poly Haven](https://polyhaven.com) (CC0). `tools/pack-textures.mjs` and `tools/bake-trees.mjs` turn them into the small files in `src/tex`.

@@ -11,8 +11,10 @@ export const SNOW = [9000, 9800, 11000, 11450]; // starts, settles, thins, gone
 export const HOUSE = LENGTH + 250;
 
 // Copy sits on low roofs beside the road. Prices hang over it.
-export const ROOF = { wide: 356, len: 372, up: 0.06 };
-export const GANTRY = 0.2;
+export const ROOF = { wide: 356, len: 372, high: 122 };
+export const GANTRY = 236;
+export const KERB = 5;
+export const CITY = 10400;
 export const roofAt = (side: number) => side * (ROAD + WALK + 6 + ROOF.wide / 2);
 
 const smooth = (a: number, b: number, x: number) => {
@@ -21,7 +23,7 @@ const smooth = (a: number, b: number, x: number) => {
 };
 export const ramp = smooth;
 
-/** Centre of the road at s. shaders.ts holds the same formula in GLSL. */
+/** Centre of the road at s. materials.ts holds the same formula in GLSL. */
 export const centre = (s: number) =>
   smooth(900, 2600, s) * (120 * Math.sin(s / 870) + 80 * Math.sin(s / 2150));
 

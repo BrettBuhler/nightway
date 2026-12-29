@@ -26,7 +26,7 @@ export type Stop = {
 
 /** Rooftops, road signs and barns, in driving order. */
 export const stops: Stop[] = [
-  { id: 'intro', kind: 'intro', s: 640, phone: 1330, side: 1, title: 'The overnight courier for Alberta', body: 'Hand it over after dinner. It’s on their step before breakfast, anywhere between Edmonton and Calgary.' },
+  { id: 'intro', kind: 'intro', s: 640, phone: 1450, side: 1, title: 'The overnight courier for Alberta', body: 'Hand it over after dinner. It’s on their step before breakfast, anywhere between Edmonton and Calgary.' },
   { id: 'how', kind: 'step', s: 1980, side: -1, label: 'Before 10 PM', title: 'Leave it on your step', body: 'Book by nine. We knock once, scan it, and send you a photo.' },
   { id: 'how-2', kind: 'step', s: 2450, side: 1, label: 'All night', title: 'One van, one driver', body: 'Your parcel is loaded once and stays put. Nothing gets thrown between trucks.' },
   { id: 'how-3', kind: 'step', s: 2920, side: -1, label: 'By 6 AM', title: 'There when they wake', body: 'You get a second photo, taken on their step. If we’re late, it’s free.' },

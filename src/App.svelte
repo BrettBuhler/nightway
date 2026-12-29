@@ -4,7 +4,6 @@
   import { ScrollTrigger } from 'gsap/ScrollTrigger';
   import Morning from './Morning.svelte';
   import { book, name, nav, paint, stops, track, type Stop } from './content';
-  import { GANTRY, ROOF, roofAt } from './lib/road';
   import { createScene } from './lib/scene';
   import { clock } from './lib/sky';
 
@@ -19,6 +18,7 @@
   let day = $state(false);
   let narrow = $state(false);
   let failed = $state(false);
+  let ready = $state(false);
   let code = $state('');
   let answer = $state('');
   const signs: HTMLElement[] = [];
@@ -69,14 +69,13 @@
         time = clock(trip.p);
         moved = trip.p > 0.004;
         day = trip.p > 0.885;
+        ready = true;
         // Signs stay in the page, so links and the keyboard work. Each is nudged to match the town.
         const y0 = scrollY, h = innerHeight;
         stops.forEach((q, i) => {
-          const over = narrow || q.side === 0;
-          const o = s.project(spot(q), over ? 0 : roofAt(q.side), over ? GANTRY : ROOF.up);
-          const on = o.y > -h * 0.6 && o.y < h * 1.6;
-          signs[i].style.visibility = on || Math.abs(tops[i] - y0 - h / 2) < h ? 'visible' : '';
-          if (on) signs[i].style.transform = `translate(${narrow ? innerWidth / 2 : o.x}px, ${o.y - (tops[i] - y0)}px) translate(-50%, -50%) rotate(${o.angle * (narrow ? 0.35 : 1)}rad) scale(${narrow ? 1 : o.scale})`;
+          const top = tops[i] - y0, t = s.place(q, spot(q), signs[i], top);
+          signs[i].style.visibility = t || Math.abs(top - h / 2) < h ? 'visible' : '';
+          if (t) signs[i].style.transform = t;
         });
       };
       const resize = () => { s.resize(); measure(); };
@@ -100,7 +99,7 @@
   <time>{time}</time>
 </header>
 
-<main id="top" class={{ failed, narrow }} style:height={failed ? 'auto' : `calc(${route}px + 100vh)`}>
+<main id="top" data-ready={ready} class={{ failed, narrow }} style:height={failed ? 'auto' : `calc(${route}px + 100vh)`}>
   <h1>{paint[0].lines.join(' ').toLowerCase().replace(/(^|\. )\w/g, (c) => c.toUpperCase())}</h1>
   {#each stops as q, i (q.id)}
     <section id={q.id} tabindex="-1" class={['sign', q.kind, { over: narrow || q.side === 0 }]} style:top="{tops[i]}px" bind:this={signs[i]}>
@@ -124,7 +123,8 @@
   {/each}
 </main>
 
-<p class={['hint', { off: moved }]}>Scroll to drive</p>
+{#if !failed}<div class={['curtain', { up: ready }]} aria-hidden="true"><span></span></div>{/if}
+<p class={['hint', { off: moved || !ready }]}>Scroll to drive</p>
 <Morning />
 
 <style>
@@ -148,7 +148,7 @@
   h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
   /* Roof copy: sized in town units, then scaled with the town. */
-  .sign { position: absolute; left: 0; width: 300px; visibility: hidden; outline: 0; z-index: 1; }
+  .sign { position: absolute; left: 0; width: 300px; visibility: hidden; outline: 0; z-index: 1; transform-origin: 0 0; }
   .sign h2 { font-weight: 900; font-size: 42px; line-height: 0.98; letter-spacing: -0.02em; text-wrap: balance; }
   .sign p { font-size: 18.5px; line-height: 1.42; font-weight: 500; margin-top: 14px; }
   .sign .label { margin: 0 0 8px; color: #ffb347; font-weight: 800; font-size: 19px; }
@@ -168,7 +168,7 @@
   .price .label { color: #fff; font-size: 34px; font-weight: 900; margin: 0; line-height: 1; align-self: center; }
   .price h2 { font-size: 78px; line-height: 0.8; }
   .price p:last-child { grid-column: 1 / -1; }
-  .narrow .over { width: min(86vw, 420px); }
+  .narrow .over { width: min(86vw, 420px); transform-origin: 50% 50%; }
   .narrow .price .label { font-size: 28px; }
   .narrow .price h2 { font-size: 62px; }
   .narrow .quote { background: #a3352f; box-shadow: 0 0 0 5px #a3352f, 0 34px 50px #0006; }
@@ -176,6 +176,13 @@
 
   .hint { position: fixed; left: 50%; bottom: 22px; translate: -50% 0; font-weight: 700; font-size: 17px; text-shadow: 0 0 10px #0a1028, 0 0 3px #0a1028; transition: opacity 0.4s; }
   .hint.off { opacity: 0; }
+
+  /* Dashes run up the dark until the street is ready. */
+  .curtain { position: fixed; inset: 0; z-index: 3; background: #05070f; display: grid; place-items: center; pointer-events: none; transition: opacity 0.9s, visibility 0s 0.9s; }
+  .curtain.up { opacity: 0; visibility: hidden; }
+  .curtain span { width: 6px; height: 260px; background: repeating-linear-gradient(#ffb347 0 44px, transparent 44px 86px); mask: linear-gradient(transparent, #000 40% 60%, transparent); animation: dash 0.7s linear infinite; }
+  @keyframes dash { to { background-position-y: 86px; } }
+  @media (prefers-reduced-motion: reduce) { .curtain span { animation: none; } }
 
   /* No graphics: the copy still reads as a normal page. */
   .failed { padding: 120px 24px 60px; max-width: 640px; margin: auto; }
