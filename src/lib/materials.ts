@@ -14,6 +14,8 @@ export const world = {
   uTime: { value: 0 }, uRain: { value: 1 }, uWet: { value: 1 }, uWindows: { value: 0.6 }, uLamps: { value: 1 },
   uDome: { value: new T.Color(0.2, 0.25, 0.4) }, uVan: { value: 0 }, uMoonDir: { value: new T.Vector3(0.2, 1, 0) }, uMoon: { value: 0.5 },
   uCamPos: { value: new T.Vector3() }, uTrack: { value: 0 },
+  /** Up to two roofs whose panel is away: distance along the road, how far gone, twice. */
+  uAway: { value: new T.Vector4() },
 };
 
 // One soft grey sky lights everything. Its colour changes through the night.
@@ -265,9 +267,11 @@ export const createMaterials = async (renderer: T.WebGLRenderer) => {
   // Painted steel and anything small. info: roughness, metalness, glow, -
   const solid = surface(/* glsl */ `
     vec2 q = vW.xz + vW.y; col = vTint * (0.78 + 0.34 * fbm(q * 0.05)) * (1.0 - 0.22 * smoothstep(0.5, 0.75, fbm(q * 0.11))); rough = vInfo.x; metal = vInfo.y;
-    emit = vTint * vInfo.z * (vInfo.z < 1.0 ? 0.35 + 1.3 * noise(vW.xz * 0.045) : 1.0); float up = max(0.0, N.y); rough = mix(rough, rough * 0.55, uWet * up); col *= 1.0 - 0.35 * uWet * up;
+    emit = vTint * vInfo.z * (vInfo.z < 1.0 ? 0.35 + 1.3 * noise(vW.xz * 0.045) : 1.0); float up = max(0.0, N.y);
+    if (vInfo.z > 3.0 && vInfo.z < 3.4) emit *= 1.0 - max(uAway.y * step(abs(vW.z + uAway.x), 230.0), uAway.w * step(abs(vW.z + uAway.z), 230.0)); // the lit edge leaves with its panel
+    rough = mix(rough, rough * 0.55, uWet * up); col *= 1.0 - 0.35 * uWet * up;
     if (vInfo.z <= 0.0) whiten(col, rough, n, N, snowAt(-vW.z) * smoothstep(0.5, 0.9, up));
-  `, { key: 'solid' });
+  `, { key: 'solid', pars: 'uniform vec4 uAway;' });
 
   const river = surface(/* glsl */ `
     vec2 q = vW.xz; float t = uTime; vec2 f = vec2(t * 13.0, t * 2.0);

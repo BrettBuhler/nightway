@@ -4,8 +4,9 @@ import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 const executablePath = process.env.BROWSER_PATH ?? '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser';
 const browser = await chromium.launch({ executablePath, args: ['--disable-crash-reporter', '--disable-breakpad'] });
-const open = async (width, height, extra = {}) => {
+const open = async (keep, width, height, extra = {}) => {
   const page = await browser.newPage({ viewport: { width, height }, ...extra });
+  keep(page);
   const bad = [];
   page.on('pageerror', (e) => bad.push(e.message));
   page.on('console', (m) => m.type() === 'error' && bad.push(m.text()));
@@ -16,8 +17,8 @@ const open = async (width, height, extra = {}) => {
 };
 const inView = (page, sel) => page.locator(sel).evaluate((el) => { const r = el.getBoundingClientRect(); return r.left >= -2 && r.right <= innerWidth + 2 && r.top >= 0 && r.bottom <= innerHeight; });
 const tests = {
-  'menu drives to each sign': async () => {
-    const { page, bad } = await open(1440, 900);
+  'menu drives to each sign': async (keep) => {
+    const { page, bad } = await open(keep, 1440, 900);
     for (const [text, id] of [['How it works', '#how'], ['Track', '#track'], ['Prices', '#prices']]) {
       await page.getByRole('link', { name: text, exact: true }).click();
       await page.waitForFunction((s) => document.activeElement === document.querySelector(s), id, { timeout: 9000 });
@@ -26,8 +27,8 @@ const tests = {
     }
     assert.deepEqual(bad, []);
   },
-  'tracking': async () => {
-    const { page, bad } = await open(1440, 900, { reducedMotion: 'reduce' });
+  'tracking': async (keep) => {
+    const { page, bad } = await open(keep, 1440, 900, { reducedMotion: 'reduce' });
     await page.getByRole('link', { name: 'Track', exact: true }).click();
     await page.waitForTimeout(500);
     await page.getByRole('button', { name: 'Find it' }).click();
@@ -37,8 +38,8 @@ const tests = {
     assert.equal(await page.locator('.answer').textContent(), 'NW 204 is in this van. Look down.');
     assert.deepEqual(bad, []);
   },
-  'booking': async () => {
-    const { page, bad } = await open(1440, 900);
+  'booking': async (keep) => {
+    const { page, bad } = await open(keep, 1440, 900);
     await page.locator('header').getByRole('link', { name: 'Book a pickup' }).click();
     await page.waitForFunction(() => document.activeElement?.id === 'book', null, { timeout: 9000 });
     await page.getByLabel('Deliver to').selectOption('Edmonton');
@@ -50,8 +51,8 @@ const tests = {
     assert.match(await page.locator('.note').textContent(), /^Bulky, Edmonton to Red Deer, \$48/);
     assert.deepEqual(bad, []);
   },
-  'phone signs fit': async () => {
-    const { page, bad } = await open(390, 844, { reducedMotion: 'reduce' });
+  'phone signs fit': async (keep) => {
+    const { page, bad } = await open(keep, 390, 844, { reducedMotion: 'reduce' });
     for (const id of await page.locator('.sign').evaluateAll((a) => a.map((e) => e.id))) {
       await page.evaluate((id) => scrollTo(0, parseFloat(document.getElementById(id).style.top) - innerHeight / 2), id);
       await page.waitForTimeout(200);
@@ -60,8 +61,8 @@ const tests = {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     assert.deepEqual(bad, []);
   },
-  'desktop signs fit': async () => {
-    const { page } = await open(1440, 900, { reducedMotion: 'reduce' });
+  'desktop signs fit': async (keep) => {
+    const { page } = await open(keep, 1440, 900, { reducedMotion: 'reduce' });
     for (const id of await page.locator('.sign').evaluateAll((a) => a.map((e) => e.id))) {
       await page.evaluate((id) => scrollTo(0, parseFloat(document.getElementById(id).style.top) - innerHeight / 2), id);
       await page.waitForTimeout(200);
@@ -69,26 +70,85 @@ const tests = {
     }
   },
 };
-tests['still when motion is reduced'] = async () => {
-  const { page, bad } = await open(1000, 640, { reducedMotion: 'reduce' });
+tests['still when motion is reduced'] = async (keep) => {
+  const { page, bad } = await open(keep, 1000, 640, { reducedMotion: 'reduce' });
   await page.waitForTimeout(1200);
   const a = await page.screenshot(); await page.waitForTimeout(700);
   assert(a.equals(await page.screenshot()), 'nothing moves on its own');
   assert.deepEqual(bad, []);
 };
-tests['readable without graphics'] = async () => {
+tests['readable without graphics'] = async (keep) => {
   const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  keep(page);
   await page.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, ...a) { return k.startsWith('webgl') ? null : get.call(this, k, ...a); }; });
   await page.goto('file://' + resolve('dist/index.html'));
   await page.waitForSelector('main.failed');
   assert(await page.locator('h1').isVisible() && await page.locator('#prices').isVisible() && await page.locator('.curtain').count() === 0);
 };
+// --- Copy that lifts to the middle of the screen on hover.
+const visit = async (page, id) => { await page.mouse.move(5, 300); await page.evaluate((id) => scrollTo(0, id === 'intro' ? 0 : parseFloat(document.getElementById(id).style.top) - innerHeight / 2), id); await page.waitForTimeout(1500); };
+const box = (page, id) => page.locator('#' + id).evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width }; });
+const lifted = (page, id, yes = true) => page.waitForFunction(([id, yes]) => (+document.getElementById(id).style.getPropertyValue('--k') === (yes ? 1 : 0)), [id, yes], { timeout: 6000 }).catch(() => { throw new Error(`${id} should ${yes ? 'lift' : 'be home'}`); });
+const hover = async (page, id) => { const b = await box(page, id); await page.mouse.move(b.x - 8, b.y); await page.mouse.move(b.x, b.y, { steps: 4 }); return b; };
+// A plain mouse click. Playwright's own click() scrolls the page when it retries, which rightly sends a lifted sign home.
+const press = async (page, target) => { await page.waitForTimeout(600); const b = await target.boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 5 }); await page.mouse.down(); await page.mouse.up(); };
+const centred = async (page, id) => { await page.waitForTimeout(500); const b = await box(page, id), v = page.viewportSize(); assert(Math.abs(b.x - v.width / 2) < 30 && Math.abs(b.y - v.height / 2) < 60, `${id} is in the middle: ${JSON.stringify(b)}`); assert(await inView(page, '#' + id), `${id} fits when lifted`); };
+// Below about 1.5 times as wide as tall, copy hangs over the road and doesn't lift.
+for (const [w, h] of [[1440, 900], [1280, 800]]) for (const ids of [['intro', 'how', 'how-2', 'depot'], ['track', 'prices-2', 'words', 'words-2']]) tests[`lift: ${ids.join(', ')} come to the middle and go back, ${w} wide`] = async (keep) => {
+  const { page, bad } = await open(keep, w, h);
+  for (const id of ids) {
+    if (id === 'intro') await page.waitForTimeout(3200);
+    await visit(page, id); await hover(page, id); await lifted(page, id); await centred(page, id);
+    await page.mouse.move(w / 2, h / 2, { steps: 12 }); await page.waitForTimeout(350); await lifted(page, id); // the way over to the panel
+    await page.mouse.move(w - 4, h - 4, { steps: 3 }); await lifted(page, id, false);
+  }
+  assert.deepEqual(bad, []);
+};
+tests['lift: scrolling puts it back, and passing under a still mouse does nothing'] = async (keep) => {
+  const { page } = await open(keep, 1440, 900); await visit(page, 'how'); const b = await hover(page, 'how'); await lifted(page, 'how');
+  await page.mouse.wheel(0, 120); await lifted(page, 'how', false);
+  await visit(page, 'how'); await page.evaluate(() => scrollBy(0, -700)); await page.waitForTimeout(1200); await page.mouse.move(b.x, b.y); await page.waitForTimeout(400);
+  await page.evaluate(() => scrollBy(0, 700)); await page.waitForTimeout(1600); await lifted(page, 'how', false);
+  await page.mouse.move(b.x + 6, b.y + 6, { steps: 3 }); await lifted(page, 'how');
+};
+tests['lift: opens for a mouse that arrives while the street is still gliding'] = async (keep) => {
+  const { page } = await open(keep, 1440, 900); await visit(page, 'track'); const b = await box(page, 'track');
+  await page.mouse.move(700, 850); await page.evaluate(() => scrollBy(0, -900)); await page.waitForTimeout(1500); await page.evaluate(() => scrollBy(0, 900)); await page.waitForTimeout(40);
+  await page.mouse.move(b.x, b.y, { steps: 3 }); await lifted(page, 'track');
+};
+tests['lift: tracking and booking work while lifted'] = async (keep) => {
+  const { page, bad } = await open(keep, 1440, 900); await visit(page, 'track'); await hover(page, 'track'); await lifted(page, 'track');
+  await press(page, page.getByLabel('Tracking number')); await page.keyboard.type('nw 7'); await page.mouse.move(1400, 880, { steps: 4 }); await page.waitForTimeout(600); await lifted(page, 'track'); // still typing
+  await page.keyboard.press('Enter'); assert.match(await page.locator('.answer').textContent(), /NW 7/); await lifted(page, 'track', false);
+  await visit(page, 'intro'); await hover(page, 'intro'); await lifted(page, 'intro');
+  await press(page, page.locator('#intro').getByRole('link', { name: 'Book a pickup' })); await page.waitForFunction(() => document.activeElement?.id === 'book', null, { timeout: 9000 });
+  assert.deepEqual(bad, []);
+};
+tests['lift: keyboard opens it, Escape closes it'] = async (keep) => {
+  const { page } = await open(keep, 1440, 900); await visit(page, 'track');
+  await page.evaluate(() => document.getElementById('track').focus({ preventScroll: true })); await page.keyboard.press('Tab'); await lifted(page, 'track'); await centred(page, 'track');
+  await page.keyboard.press('Escape'); await lifted(page, 'track', false);
+};
+tests['lift: moving on to another sign swaps them'] = async (keep) => {
+  const { page } = await open(keep, 1440, 900); await visit(page, 'how-2'); await page.evaluate(() => scrollBy(0, -160)); await page.waitForTimeout(1300);
+  await hover(page, 'how'); await lifted(page, 'how'); await hover(page, 'how-2'); await lifted(page, 'how-2'); await lifted(page, 'how', false);
+};
+tests['lift: reduced motion fades, never flies'] = async (keep) => {
+  const { page } = await open(keep, 1440, 900, { reducedMotion: 'reduce' }); await visit(page, 'how');
+  await page.evaluate(() => { window.seen = new Set(); const e = document.getElementById('how'); const f = () => { window.seen.add(e.style.getPropertyValue('--k')); requestAnimationFrame(f); }; f(); });
+  await hover(page, 'how'); await lifted(page, 'how'); await centred(page, 'how'); assert.deepEqual(await page.evaluate(() => [...window.seen].sort()), ['0', '1']);
+};
+tests['lift: phones stay as they were'] = async (keep) => {
+  const { page } = await open(keep, 390, 844); await visit(page, 'how'); await hover(page, 'how'); await page.waitForTimeout(900); await lifted(page, 'how', false);
+};
 let failed = 0;
 const queue = Object.entries(tests).filter(([name]) => !process.argv[2] || name.includes(process.argv[2])); // two at a time, so pages don't starve each other
-await Promise.all([0, 1].map(async () => {
+await Promise.all([0, 1].map(async (keep) => {
   for (let next; (next = queue.shift());) {
     const [name, run] = next;
-    try { await run(); console.log('pass', name); } catch (e) { failed++; console.log('FAIL', name, String(e.message).slice(0, 400)); }
+    const t0 = Date.now(), pages = [], took = () => `(${((Date.now() - t0) / 1000).toFixed(0)}s)`;
+    try { await run((o) => pages.push(o)); console.log('pass', name, took()); } catch (e) { failed++; console.log('FAIL', name, took(), String(e.stack).slice(0, 500)); }
+    await Promise.all(pages.map((p) => p.close())); // a page left open keeps drawing and slows the rest
   }
 }));
 await browser.close();

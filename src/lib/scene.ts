@@ -4,7 +4,8 @@ import { type Stop } from '../content';
 import { createAir, lit } from './air';
 import { createBloom } from './bloom';
 import { createMaterials, grain, noise, world } from './materials';
-import { CROSS, CROSSINGS, GANTRY, HOUSE, LENGTH, RIVER, ROAD, ROOF, SNOW, START, at, centre, lean, ramp, roofAt } from './road';
+import type { Point, Spots } from './lift';
+import { CROSS, CROSSINGS, GANTRY, HOUSE, LENGTH, LIFTED, PANEL, RIVER, ROAD, ROOF, SNOW, START, at, centre, lean, ramp, roofAt } from './road';
 import { sky } from './sky';
 import { BAYS, buildTown, type Still } from './town';
 import { createVehicles, type Kind } from './vehicles';
@@ -120,10 +121,10 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
   const bloom = createBloom(target.texture);
   const lens = new T.ShaderMaterial({
     depthTest: false, depthWrite: false, toneMapped: false,
-    uniforms: { tScene: { value: target.texture }, tGlow: { value: bloom.texture }, uGlow: { value: 0.1 }, ...grain, uMove: { value: new T.Vector2() }, uVan: { value: new T.Vector4() }, uTurn: { value: 0 }, uSize: { value: new T.Vector2() }, uTime: { value: 0 }, uExposure: { value: 1 }, uFade: { value: 0 } },
+    uniforms: { tScene: { value: target.texture }, tGlow: { value: bloom.texture }, uGlow: { value: 0.1 }, ...grain, uMove: { value: new T.Vector2() }, uVan: { value: new T.Vector4() }, uTurn: { value: 0 }, uSize: { value: new T.Vector2() }, uTime: { value: 0 }, uExposure: { value: 1 }, uFade: { value: 0 }, uFocus: { value: 0 } },
     vertexShader: 'varying vec2 vP; void main() { vP = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
     fragmentShader: /* glsl */ `
-      varying vec2 vP; uniform sampler2D tScene, tGlow; uniform float uGlow; uniform vec2 uMove, uSize; uniform vec4 uVan; uniform float uTurn, uTime, uExposure, uFade; ${noise}
+      varying vec2 vP; uniform sampler2D tScene, tGlow; uniform float uGlow; uniform vec2 uMove, uSize; uniform vec4 uVan; uniform float uTurn, uTime, uExposure, uFade, uFocus; ${noise}
       vec3 film(vec3 x) { // ACES fit by Stephen Hill
         x = mat3(0.59719, 0.076, 0.0284, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * x; x = (x * (x + 0.0245786) - 0.000090537) / (x * (0.983729 * x + 0.4329510) + 0.238081);
         return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * x, 0.0, 1.0); }
@@ -132,12 +133,15 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
         vec3 c = texture2D(tScene, vP).rgb; float here = still(vP);
         if (dot(uMove * uSize, uMove * uSize) > 2.0 && here > 0.0) { float w = 1.0, j = hash(gl_FragCoord.xy + uTime) - 0.5; for (int i = -4; i <= 4; i++) { if (i == 0) continue; vec2 q = vP + uMove * (float(i) + j) / 8.0; float k = still(q) * here; c += texture2D(tScene, q).rgb * k; w += k; } c /= w; }
         vec2 e = vP - 0.5; float r2 = dot(e, e); vec2 ab = e * r2 * 0.0035; c.r = mix(c.r, texture2D(tScene, vP - ab).r, 0.8 * step(dot(uMove * uSize, uMove * uSize), 2.0)); c.b = mix(c.b, texture2D(tScene, vP + ab).b, 0.8 * step(dot(uMove * uSize, uMove * uSize), 2.0));
-        c += texture2D(tGlow, vP).rgb * uGlow; c = film(c * uExposure * (1.0 - 0.85 * smoothstep(0.12, 0.62, r2)) * uFade); c = pow(c, vec3(1.0 / 2.2)); float l = dot(c, vec3(0.3, 0.6, 0.1)); c = mix(vec3(l), c, 1.08);
+        if (uFocus > 0.004) { // out of focus: a ring of samples, brightest lights kept round
+          vec3 s = c; float w = 1.0, turn = hash(gl_FragCoord.xy) * 6.2832; for (int i = 1; i < 13; i++) { float a = float(i) * 2.39996 + turn * 0.35, r = sqrt(float(i) / 13.0) * 9.0 * uFocus; vec3 q = min(texture2D(tScene, vP + vec2(cos(a), sin(a)) * r / uSize).rgb, 2.5); s += q; w += 1.0; }
+          c = s / w * (1.0 - 0.52 * uFocus); }
+        c += texture2D(tGlow, vP).rgb * uGlow * (1.0 - 0.45 * uFocus); c = film(c * uExposure * (1.0 - 0.85 * smoothstep(0.12, 0.62, r2)) * uFade); c = pow(c, vec3(1.0 / 2.2)); float l = dot(c, vec3(0.3, 0.6, 0.1)); c = mix(vec3(l), c, 1.08);
         c += (hash(gl_FragCoord.xy + fract(uTime) * 917.0) - 0.5) * (0.032 - 0.018 * l); gl_FragColor = vec4(c, 1.0); }`,
   });
   const lensScene = new T.Scene(), flat = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), screen = new T.Mesh(new T.PlaneGeometry(2, 2), lens); screen.frustumCulled = false; lensScene.add(screen);
 
-  let shown = -1; // the last position drawn
+  let shown = -1, shownFocus = 0; // the last frame drawn
   const best = Math.min(devicePixelRatio, 1.25);
   let w = 0, h = 0, zoom = 1, compact = false, ratio = best;
   const size = () => { renderer.setPixelRatio(ratio); renderer.setSize(w, h, false); const a = Math.round(w * ratio), b = Math.round(h * ratio); target.setSize(a, b); bloom.setSize(a, b); };
@@ -154,10 +158,10 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
 
   const prev = new T.Vector3(centre(START), 0, -START);
 
-  /** p: 0 to 1 along the route. time in seconds. */
-  const draw = (p: number, time: number, dt: number) => {
-    if (calm && p === shown && found <= 0) return; // nothing to redraw
-    shown = p;
+  /** p: 0 to 1 along the route. time in seconds. focus: 1 softens and dims the street, so lifted copy stands out. away: see world.uAway. */
+  const draw = (p: number, time: number, dt: number, focus = 0, away: number[] = [0, 0, 0, 0]) => {
+    if (calm && p === shown && focus === shownFocus && world.uAway.value.toArray().every((v, i) => v === away[i]) && found <= 0) return; // nothing to redraw
+    shown = p; shownFocus = focus; world.uAway.value.fromArray(away); lens.uniforms.uFocus.value = focus;
     const s = START + p * (LENGTH - START - 60), now = sky(p), t = calm ? 4 : time; frame++;
     const v = dt > 0 ? (s - last) / dt : 0; last = s; const slowing = Math.abs(v) < Math.abs(speed) - 4;
     speed += (v - speed) * Math.min(1, dt * 6); brake += ((slowing || Math.abs(v) < 6 || calm ? 1 : 0) - brake) * (calm ? 1 : Math.min(1, dt * 7));
@@ -254,15 +258,31 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
     pixels: () => (LENGTH - START - 60) * zoom,
     /** Page scroll that puts a place in the middle of the screen. */
     scrollFor: (s: number) => Math.max(0, (s - START) * zoom - h * 0.235),
-    /** CSS transform that lays a page element on a roof, or hangs it over the road. `top` is where the page put it on screen. */
-    place: (q: Stop, s: number, el: HTMLElement, top: number) => {
+    /**
+     * CSS transform that lays a page element on a roof, or hangs it over the road. `top` is where the page put it on screen.
+     * `k` lifts it: 0 is home, 1 is flat in the middle of the screen, leaning by `tilt`. Also gives the corners of both places.
+     */
+    place: (q: Stop, s: number, el: HTMLElement, top: number, k = 0, tilt = { x: 0, y: 0 }): { css: string; spots: Spots | null } | null => {
       const over = compact || q.side === 0, o = at(s, over ? 0 : roofAt(q.side)), up = over ? GANTRY : q.kind === 'quote' ? ROOF.high - 8 : ROOF.high + 3;
-      V.set(o.x, up, o.y).project(camera); const y = (0.5 - V.y * 0.5) * h; if (y < -h * 0.7 || y > h * 1.7) return null;
-      if (compact) return `translate(${w / 2}px, ${y - top}px) translate(-50%, -50%) rotate(${o.a * 0.35}rad)`;
+      V.set(o.x, up, o.y).project(camera); const y = (0.5 - V.y * 0.5) * h; if (k === 0 && (y < -h * 0.7 || y > h * 1.7)) return null;
+      if (compact) return { css: `translate(${w / 2}px, ${y - top}px) translate(-50%, -50%) rotate(${o.a * 0.35}rad)`, spots: null };
       const tip = over ? 0.42 : 0, c = Math.cos(o.a), n = Math.sin(o.a); X.set(c, 0, n); Y.set(-n * Math.cos(tip), -Math.sin(tip), c * Math.cos(tip)); Z.crossVectors(X, Y).negate();
       plane.makeBasis(X, Y, Z).setPosition(o.x, up, o.y); view.set(w / 2, 0, 0, w / 2, 0, -h / 2, 0, h / 2, 0, 0, 1, 0, 0, 0, 0, 1);
-      M.makeTranslation(-el.offsetWidth / 2, -el.offsetHeight / 2, 0); view.multiply(vp).multiply(plane).multiply(M); const e = view.elements; e[2] = e[6] = e[14] = 0; e[10] = 1;
-      return `translateY(${-top}px) matrix3d(${Array.from(e, (k) => k.toFixed(6)).join(',')})`;
+      const e = view.multiply(vp).multiply(plane).elements, d = e[15]; for (let i = 0; i < 16; i++) e[i] /= d; e[2] = e[6] = e[8] = e[9] = e[11] = e[14] = 0; e[10] = 1;
+      const hw = over ? el.offsetWidth / 2 + 5 : PANEL.wide / 2, hh = over ? el.offsetHeight / 2 + 5 : PANEL.len / 2;
+      // In the middle, the panel fits its copy with room to breathe.
+      const cw = over ? hw : hw + LIFTED.side, ch = over ? hh : el.offsetHeight / 2 + LIFTED.edge, cx = w / 2, cy = h / 2 + 22;
+      const size = Math.min((h * 0.72) / (ch * 2), Math.max((w * 0.5) / (cw * 2), Math.min(1, (w - 60) / (cw * 2))), 1.8);
+      const corners = ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const), home = corners.map(([i, j]) => { const x = i * hw, z = j * hh, q = e[3] * x + e[7] * z + 1; return [(e[0] * x + e[4] * z + e[12]) / q, (e[1] * x + e[5] * z + e[13]) / q] as Point; });
+      const spots = { home, centre: corners.map(([i, j]) => [cx + i * cw * size, cy + j * ch * size] as Point) };
+      if (k !== 0) {
+        const to = [size, 0, 0, 0, 0, size, 0, 0, 0, 0, 1, 0, cx, cy, 0, 1], away = Math.sign(e[12] - cx) * Math.min(1, Math.abs(e[12] - cx) / 300);
+        for (let i = 0; i < 16; i++) e[i] += (to[i] - e[i]) * k;
+        // It swings a little in flight, like something picked up by one edge.
+        const swing = Math.sin(Math.PI * Math.min(1, Math.max(0, k))) * 0.3 * away + tilt.x * k, nod = tilt.y * k; M.set(Math.cos(swing), 0, 0, 0, 0, Math.cos(nod), 0, 0, 0, 0, 1, 0, Math.sin(swing) / 900, Math.sin(nod) / 900, 0, 1); view.multiply(M);
+      }
+      M.makeTranslation(-el.offsetWidth / 2, -el.offsetHeight / 2, 0); view.multiply(M);
+      return { css: `translateY(${-top}px) matrix3d(${Array.from(e, (v) => v.toFixed(6)).join(',')})`, spots };
     },
     /** Too narrow to see the roofs, so copy moves to signs over the road. */
     narrow: () => compact,

@@ -4,6 +4,8 @@
   import { ScrollTrigger } from 'gsap/ScrollTrigger';
   import Morning from './Morning.svelte';
   import { book, name, nav, paint, stops, track, type Stop } from './content';
+  import { createLift, type Spots } from './lib/lift';
+  import { LIFTED, PANEL } from './lib/road';
   import { createScene } from './lib/scene';
   import { clock } from './lib/sky';
 
@@ -21,6 +23,8 @@
   let ready = $state(false);
   let code = $state('');
   let answer = $state('');
+  let lifted = $state(-1);
+  let lift: ReturnType<typeof createLift> | undefined;
   const signs: HTMLElement[] = [];
 
   const spot = (q: Stop) => (narrow && q.phone) || q.s;
@@ -42,7 +46,8 @@
     e.preventDefault();
     const c = code.trim().slice(0, 14).toUpperCase();
     answer = c ? track.found(c) : track.empty;
-    if (c) scene?.find();
+    // Put the panel back, so the van it points to can be seen.
+    if (c) { (document.activeElement as HTMLElement | null)?.blur(); setTimeout(() => { lift?.close(); scene?.find(); }, lifted >= 0 ? 750 : 0); }
   };
 
   onMount(() => {
@@ -64,8 +69,10 @@
       };
       await measure();
       const drive = gsap.to(trip, { p: 1, ease: 'none', scrollTrigger: { start: 0, end: () => route, scrub: calm ? true : 0.7, invalidateOnRefresh: true } });
+      const spots: (Spots | null)[] = stops.map(() => null);
+      const up = (lift = createLift({ count: stops.length, calm, allowed: () => ready && !narrow, spots: (i) => spots[i], sign: (i) => signs[i], changed: (i) => (lifted = i) }));
       const frame = (t: number, dt: number) => {
-        s.draw(trip.p, t, Math.min(dt / 1000, 0.05));
+        s.draw(trip.p, t, Math.min(dt / 1000, 0.05), up.focus.k, up.state.flatMap(({ k }, i) => (k > 0 ? [[stops[i].s, Math.min(1, k * 40)]] : [])).concat([[0, 0], [0, 0]]).slice(0, 2).flat());
         time = clock(trip.p);
         moved = trip.p > 0.004;
         day = trip.p > 0.885;
@@ -73,15 +80,20 @@
         // Signs stay in the page, so links and the keyboard work. Each is nudged to match the town.
         const y0 = scrollY, h = innerHeight;
         stops.forEach((q, i) => {
-          const top = tops[i] - y0, t = s.place(q, spot(q), signs[i], top);
+          const top = tops[i] - y0, { k, fade } = up.state[i], t = s.place(q, spot(q), signs[i], top, k, up.tilt), style = signs[i].style;
+          spots[i] = t?.spots ?? null;
           signs[i].style.visibility = t || Math.abs(top - h / 2) < h ? 'visible' : '';
-          if (t) signs[i].style.transform = t;
+          if (t) style.transform = t.css;
+          const n = Math.min(1, Math.max(0, k));
+          style.setProperty('--k', String(n)); style.setProperty('--lag', String(calm ? 0 : Math.sin(Math.PI * n))); if (n) style.setProperty('--shine', `${50 - up.tilt.x * 420}% ${20 - up.tilt.y * 420}%`);
+          style.opacity = String(fade * (lifted >= 0 && lifted !== i ? 1 - 0.75 * up.focus.k * (1 - Math.min(1, k)) : 1));
+          style.zIndex = i === lifted ? '3' : k > 0.001 ? '2' : '';
         });
       };
-      const resize = () => { s.resize(); measure(); };
+      const resize = () => { up.close(); s.resize(); measure(); };
       addEventListener('resize', resize);
       gsap.ticker.add(frame);
-      stop = () => { gsap.ticker.remove(frame); removeEventListener('resize', resize); drive.scrollTrigger?.kill(); drive.kill(); };
+      stop = () => { up.stop(); gsap.ticker.remove(frame); removeEventListener('resize', resize); drive.scrollTrigger?.kill(); drive.kill(); };
     })().catch((e) => { console.error(e); failed = true; });
     return () => { gone = true; stop(); };
   });
@@ -102,7 +114,7 @@
 <main id="top" data-ready={ready} class={{ failed, narrow }} style:height={failed ? 'auto' : `calc(${route}px + 100vh)`}>
   <h1>{paint[0].lines.join(' ').toLowerCase().replace(/(^|\. )\w/g, (c) => c.toUpperCase())}</h1>
   {#each stops as q, i (q.id)}
-    <section id={q.id} tabindex="-1" class={['sign', q.kind, { over: narrow || q.side === 0 }]} style:top="{tops[i]}px" bind:this={signs[i]}>
+    <section id={q.id} tabindex="-1" class={['sign', q.kind, { over: narrow || q.side === 0, roof: !narrow && q.side !== 0 }]} style:--wide="{PANEL.wide}px" style:--len="{PANEL.len}px" style:--side="{LIFTED.side}px" style:--edge="{LIFTED.edge}px" style:top="{tops[i]}px" bind:this={signs[i]}>
       {#if q.kind === 'quote'}
         <blockquote>{q.title}</blockquote>
         <p>{q.body}</p>
@@ -158,15 +170,30 @@
   form div { display: flex; margin-top: 6px; }
   input { min-width: 0; flex: 1; font: 600 19px 'Overpass Mono Variable', monospace; text-transform: uppercase; padding: 11px 10px 9px; border: 0; border-radius: 6px 0 0 6px; background: #fff8ee; color: #0e1733; }
   form button { font: 800 17px 'Overpass Variable', sans-serif; padding: 4px 14px 0; border: 0; border-radius: 0 6px 6px 0; background: #ffb347; color: #0e1733; cursor: pointer; }
-  .sign .answer { min-height: 1.4em; margin-top: 10px; font-weight: 700; color: #ffd890; }
+  .sign .answer { margin-top: 10px; font-weight: 700; color: #ffd890; }
+  .sign .answer:empty { margin: 0; }
   blockquote { font-weight: 900; font-size: 36px; line-height: 1.04; letter-spacing: -0.02em; color: #fff6e6; text-wrap: balance; }
   .quote p { color: #fff6e6; font-weight: 700; }
 
+  /* The panel that travels with lifted copy. It appears exactly over the roof it leaves, then shrinks to fit the copy. */
+  .roof::before { content: ''; position: absolute; z-index: -1; left: 50%; top: 50%; translate: -50% -50%; opacity: calc(var(--k, 0) * 30); border-radius: 3px;
+    width: calc(var(--wide) + 2 * var(--side) * var(--k, 0)); height: calc(var(--len) * (1 - var(--k, 0)) + (100% + 2 * var(--edge)) * var(--k, 0));
+    background: var(--grit), radial-gradient(90% 80% at var(--shine, 50% 20%), #39405f88, transparent 70%), linear-gradient(#131a33, #090c1b); background-blend-mode: overlay, normal, normal;
+    border: 2px solid #ffe3c4; box-shadow: 0 0 5px #ffa55a, 0 0 22px #ff8a3399, 0 0 70px #ff8a3340, inset 0 0 5px #ffa55a, inset 0 0 34px #ff8a3345, 0 calc(var(--k, 0) * 46px) calc(var(--k, 0) * 80px) #000c; }
+  .roof.quote::before { background: var(--grit), radial-gradient(90% 80% at var(--shine, 50% 20%), #ffb08a55, transparent 70%), repeating-linear-gradient(90deg, #6d1a16 0 3px, #96302a 5px 7px, #6d1a16 9px, #4f110f 11px 12px); background-blend-mode: overlay, normal, normal;
+    border: 0; box-shadow: inset 0 0 0 1px #d98a7a55, inset 0 -40px 60px #2a060655, 0 calc(var(--k, 0) * 46px) calc(var(--k, 0) * 80px) #000b; }
+  .roof { --grit: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 .9 0 0 0 -.1'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23g)' opacity='.5'/%3E%3C/svg%3E"); }
+  /* In flight, each line trails the one above it a little. */
+  .sign > * { translate: 0 calc(var(--lag, 0) * 5px); }
+  .sign > :nth-child(2) { translate: 0 calc(var(--lag, 0) * 13px); }
+  .sign > :nth-child(3) { translate: 0 calc(var(--lag, 0) * 22px); }
+  .sign > :nth-child(4) { translate: 0 calc(var(--lag, 0) * 30px); }
+
   /* Signs over the road. */
-  .over { width: 410px; background: #0b5f47; color: #fff; border: 4px solid #fff; border-radius: 16px; box-shadow: 0 0 0 5px #0b5f47, 0 34px 50px #0009; padding: 22px 26px 18px; }
+  .over { width: 410px; background: radial-gradient(70% 120% at var(--shine, 50% 0%), #2f9c7a77, transparent), #0b5f47; color: #fff; border: 4px solid #fff; border-radius: 16px; box-shadow: 0 0 0 5px #0b5f47, 0 34px 50px #0009; padding: 22px 26px 18px; }
   .price { display: grid; grid-template-columns: 1fr auto; align-items: end; }
   .price .label { color: #fff; font-size: 34px; font-weight: 900; margin: 0; line-height: 1; align-self: center; }
-  .price h2 { font-size: 78px; line-height: 0.8; }
+  .price h2 { font-size: 74px; line-height: 0.8; margin-top: 9px; }
   .price p:last-child { grid-column: 1 / -1; }
   .narrow .over { width: min(86vw, 420px); transform-origin: 50% 50%; }
   .narrow .price .label { font-size: 28px; }

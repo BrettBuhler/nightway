@@ -12,6 +12,10 @@ export const HOUSE = LENGTH + 250;
 
 // Copy sits on low roofs beside the road. Prices hang over it.
 export const ROOF = { wide: 356, len: 372, high: 122 };
+/** The dark panel inside the lit edge of a roof. */
+export const PANEL = { wide: ROOF.wide - 22, len: ROOF.len - 22 };
+/** Extra room around the copy once a panel is lifted: each side, and above and below. */
+export const LIFTED = { side: 26, edge: 46 };
 export const GANTRY = 236;
 export const KERB = 5;
 export const CITY = 10400;
