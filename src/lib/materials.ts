@@ -2,12 +2,11 @@
 // its colour, roughness and bumps, and what rain and snow do to it.
 import * as T from 'three';
 import { paint } from '../content';
+import { LATER, picture } from './pictures';
 import { RIVER, SNOW } from './road';
 
 /** Where the road is ploughed clear, so painted words stay readable in the snow. */
 const ploughed = paint.find((q) => q.s > SNOW[0] && q.s < SNOW[3])?.s ?? -1e5;
-
-const files = import.meta.glob<string>('../tex/*.{avif,webp}', { eager: true, query: '?url', import: 'default' });
 
 /** Shared by every surface, updated once a frame. */
 export const world = {
@@ -26,14 +25,12 @@ const loop = T.ShaderChunk.lights_fragment_begin;
 T.ShaderChunk.lights_fragment_begin = loop.replaceAll(/(\t\tRE_Direct\( directLight,[^;]*;)/g, 'if (directLight.visible && directLight.color.r > 0.0004) {\n$1\n}');
 if (T.ShaderChunk.envmap_physical_pars_fragment === 'uniform vec3 uDome;\n' + fold || T.ShaderChunk.lights_fragment_begin === loop) throw new Error('three.js changed: shader edits did not apply');
 
-const loader = new T.TextureLoader();
 let anisotropy = 8;
-const texture = async (name: string, colour: boolean) => {
-  const url = Object.entries(files).find(([k]) => k.replace(/^.*\/|\.\w+$/g, '') === name)![1];
-  const t = await loader.loadAsync(url);
-  t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = anisotropy;
-  t.colorSpace = colour ? T.SRGBColorSpace : T.NoColorSpace;
-  return t;
+/** A texture that can be used straight away and fills in when `load` is done. */
+const texture = (name: string, colour: boolean, phone: boolean) => {
+  const t = new T.Texture(); t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = anisotropy; t.colorSpace = colour ? T.SRGBColorSpace : T.NoColorSpace;
+  const load = async () => { t.image = await picture(name, phone); t.needsUpdate = true; return t; };
+  return { t, load };
 };
 type Set = { map: T.Texture; detail: T.Texture };
 
@@ -41,9 +38,19 @@ type Set = { map: T.Texture; detail: T.Texture };
 const SIDE = 512;
 const noiseTile = (() => {
   const cell = 64, table = Float32Array.from({ length: cell * 8 * cell * 8 }, (_, i) => { const t = Math.sin(i * 12.9898 + (i % 977) * 78.233) * 43758.5453; return t - Math.floor(t); }), data = new Uint16Array(SIDE * SIDE * 4), rough = new Float32Array(SIDE * SIDE);
-  const at = (x: number, y: number, k: number) => { const n = cell * k, i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v), h = (p: number, q: number) => table[((q % n) * n + (p % n) + k * 7919) % table.length]; return (h(i, j) * (1 - a) + h(i + 1, j) * a) * (1 - b) + (h(i, j + 1) * (1 - a) + h(i + 1, j + 1) * a) * b; };
-  for (let y = 0; y < SIDE; y++) for (let x = 0; x < SIDE; x++) { const u = (x / SIDE) * cell, v = (y / SIDE) * cell, i = y * SIDE + x, a = at(u, v, 1), f = (a * 8 + at(u * 2, v * 2, 2) * 4 + at(u * 4, v * 4, 4) * 2 + table[i]) / 15; rough[i] = f; data[i * 4] = T.DataUtils.toHalfFloat(at(u + 0.01, v + 0.01, 1)); data[i * 4 + 1] = T.DataUtils.toHalfFloat(f); }
-  for (let y = 0; y < SIDE; y++) for (let x = 0; x < SIDE; x++) { const r = (i: number, j: number) => rough[((j + SIDE) % SIDE) * SIDE + ((i + SIDE) % SIDE)], i = (y * SIDE + x) * 4; data[i + 2] = T.DataUtils.toHalfFloat((r(x - 1, y) - r(x + 1, y)) * 2); data[i + 3] = T.DataUtils.toHalfFloat((r(x, y - 1) - r(x, y + 1)) * 2); }
+  // Smooth noise that repeats, k times finer. Works a row at a time, because this runs while the page is loading.
+  const layer = (k: number, shift = 0) => {
+    const n = cell * k, out = new Float32Array(SIDE * SIDE), left = new Int32Array(SIDE), right = new Int32Array(SIDE), mix = new Float32Array(SIDE), skip = k * 7919, size = table.length;
+    for (let x = 0; x < SIDE; x++) { const p = ((x / SIDE) * cell + shift) * k, i = Math.floor(p), u = p - i; left[x] = i % n; right[x] = (i + 1) % n; mix[x] = u * u * (3 - 2 * u); }
+    for (let y = 0, o = 0; y < SIDE; y++) {
+      const a = left[y] * n + skip, b = right[y] * n + skip, m = mix[y];
+      for (let x = 0; x < SIDE; x++, o++) { const l = left[x], r = right[x], f = mix[x], top = table[(a + l) % size], low = table[(b + l) % size], p = top + (table[(a + r) % size] - top) * f, q = low + (table[(b + r) % size] - low) * f; out[o] = p + (q - p) * m; }
+    }
+    return out;
+  };
+  const half = T.DataUtils.toHalfFloat, one = layer(1), two = layer(2), four = layer(4), single = layer(1, 0.01);
+  for (let i = 0; i < rough.length; i++) { rough[i] = (one[i] * 8 + two[i] * 4 + four[i] * 2 + table[i]) / 15; data[i * 4] = half(single[i]); data[i * 4 + 1] = half(rough[i]); }
+  for (let y = 0, i = 0; y < SIDE; y++) { const up = ((y + SIDE - 1) % SIDE) * SIDE, down = ((y + 1) % SIDE) * SIDE, row = y * SIDE; for (let x = 0; x < SIDE; x++, i += 4) { data[i + 2] = half((rough[row + ((x + SIDE - 1) % SIDE)] - rough[row + ((x + 1) % SIDE)]) * 2); data[i + 3] = half((rough[up + x] - rough[down + x]) * 2); } }
   const t = new T.DataTexture(data, SIDE, SIDE, T.RGBAFormat, T.HalfFloatType); t.wrapS = t.wrapT = T.RepeatWrapping; t.magFilter = T.LinearFilter; t.minFilter = T.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t;
 })();
 export const grain = { tNoise: { value: noiseTile } };
@@ -138,14 +145,13 @@ export const surface = (body: string, o: { tex?: Record<string, T.Texture>; pars
   return m;
 };
 
-export const createMaterials = async (renderer: T.WebGLRenderer) => {
-  anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  const names = ['road', 'walk', 'gravel', 'bitumen', 'brick', 'grass', 'field', 'metal', 'shingle', 'concrete'] as const;
-  const [trees, treesNormal, ...sets] = await Promise.all([
-    texture('trees', true), texture('trees-normal', false),
-    ...names.map(async (n) => ({ map: await texture(n, true), detail: await texture(`${n}-detail`, false) })),
-  ] as Promise<T.Texture | Set>[]) as [T.Texture, T.Texture, ...Set[]];
-  const x = Object.fromEntries(names.map((n, i) => [n, sets[i]])) as Record<(typeof names)[number], Set>;
+export const createMaterials = (renderer: T.WebGLRenderer, phone: boolean) => {
+  anisotropy = Math.min(phone ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
+  const first: Promise<T.Texture>[] = [], later: (() => Promise<T.Texture>)[] = [];
+  const get = (name: string, colour: boolean) => { const { t, load } = texture(name, colour, phone); if (LATER.includes(name.replace('-detail', ''))) later.push(load); else first.push(load()); return t; };
+  const trees = get('trees', true), treesNormal = get('trees-normal', false);
+  const set = (n: string): Set => ({ map: get(n, true), detail: get(`${n}-detail`, false) });
+  const x = { road: set('road'), walk: set('walk'), gravel: set('gravel'), bitumen: set('bitumen'), brick: set('brick'), grass: set('grass'), concrete: set('concrete'), field: set('field'), metal: set('metal'), shingle: set('shingle') };
   const two = (a: Set, b?: Set, c?: Set) => ({ tA: a.map, tAd: a.detail, ...(b && { tB: b.map, tBd: b.detail }), ...(c && { tC: c.map, tCd: c.detail }) });
 
   const road = surface(/* glsl */ `
@@ -325,6 +331,6 @@ export const createMaterials = async (renderer: T.WebGLRenderer) => {
     whiten(col, rough, n, N, snowAt(-vW.z) * smoothstep(0.55, 0.95, N.y) * 0.42 * smoothstep(0.35, 0.6, fbm(vW.xz * 0.05 + vU * 9.0) + 0.1));
   `, { key: 'car', physical: { clearcoat: 1, clearcoatRoughness: 0.07 }, tex: { tMap: map, tInfo: info } });
 
-  return { road, paintFor, walk, land, roof, wall, barn, shingle, concrete, solid, river, belt, box, leaves, leafShadow, car };
+  return { first, later, road, paintFor, walk, land, roof, wall, barn, shingle, concrete, solid, river, belt, box, leaves, leafShadow, car };
 };
-export type Materials = Awaited<ReturnType<typeof createMaterials>>;
+export type Materials = ReturnType<typeof createMaterials>;

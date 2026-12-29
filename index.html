@@ -14,6 +14,9 @@
       .curtain span { width: 6px; height: 260px; background: repeating-linear-gradient(#ffb347 0 44px, transparent 44px 86px); -webkit-mask: linear-gradient(transparent, #000 40% 60%, transparent); mask: linear-gradient(transparent, #000 40% 60%, transparent); animation: dash 0.7s linear infinite; }
       @keyframes dash { to { background-position-y: 86px; } }
       @media (prefers-reduced-motion: reduce) { .curtain span { animation: none; } }
+      /* Hosted build: a picture of the opening street, cropped the way the live one is, with the van 73.5% of the way down. */
+      .curtain img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 73.5%; }
+      .curtain .wait { position: absolute; left: 0; right: 0; bottom: 22px; margin: 0; font-size: 17px; font-weight: 700; line-height: 1.5; letter-spacing: 0; text-shadow: 0 0 10px #0a1028, 0 0 3px #0a1028; }
     </style>
   </head>
   <body>

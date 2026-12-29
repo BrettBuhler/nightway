@@ -1,4 +1,6 @@
 // The world runs along one road. `s` is distance travelled; world y is -s.
+/** Copy is laid out this many times too big, then shrunk. Matches `zoom` on .card. */
+export const SHARP = 2;
 export const LENGTH = 15000;
 export const START = 330;
 export const ROAD = 235; // half the road's width
@@ -18,6 +20,10 @@ export const PANEL = { wide: ROOF.wide - 22, len: ROOF.len - 22 };
 export const LIFTED = { side: 26, edge: 46 };
 export const GANTRY = 236;
 export const KERB = 5;
+/** Screen pixels per unit of road, so the same stretch fits any window. */
+export const zoomFor = (w: number, h: number) => (w < 700 ? Math.max(w / 590, h / 1300) : Math.max(h / 900, w / 1500));
+/** Page scroll needed to drive the whole route. */
+export const scrollLength = (w: number, h: number) => (LENGTH - START - 60) * zoomFor(w, h);
 export const CITY = 10400;
 export const roofAt = (side: number) => side * (ROAD + WALK + 6 + ROOF.wide / 2);
 

@@ -31,13 +31,20 @@ Every word is in `src/content.ts`. Four places hold it:
 
 ## Put it online
 
-The hosted build shows its loading screen straight away, keeps files for repeat visits, and has a link preview. It is planned for Cloudflare Pages at `nightway.brettbuhler.com`.
+The hosted build shows a picture of the opening street straight away, then fades to the live one. It keeps files for repeat visits and has a link preview. It is planned for Cloudflare Pages at `nightway.brettbuhler.com`.
 
 1. In Cloudflare, create a **Pages** project from this repo. Production branch `main`, build command `npm run build:site`, output folder `site`
 2. In that project, add the custom domain `nightway.brettbuhler.com`. Do this before step 3, or the address shows an error
 3. Where the domain's DNS is managed, add a CNAME record: name `nightway`, pointing to the project's `.pages.dev` address
 
 After that, every push to `main` updates the site. `.node-version` sets the Node version it builds with, and `public/` holds the preview image, icon, 404 page and security headers. The address and description are at the top of `vite.config.ts`.
+
+How it loads quickly:
+
+- The first picture is in `src/first`. After changing the opening, remake it: `npm run build && node tools/first-picture.mjs`
+- Phones get the smaller surface pictures in `src/tex/small`, made by `node tools/small-textures.mjs`
+- Only the opening stretch is prepared before the street shows. The rest follows
+- Add `?speed` to the address to see load times and frame rate on a real device
 
 To test a running copy: `SITE=http://127.0.0.1:8788/ npm test`
 
@@ -58,6 +65,7 @@ Files:
 - `src/lib/sky.ts`: light, weather and clock through the night
 - `src/lib/lift.ts`: when a sign lifts and when it goes home
 - `src/lib/pace.ts`: when to draw, and how finely, so motion stays even
+- `src/lib/pictures.ts`: which surface pictures to download, and when
 - `src/lib/materials.ts`: surfaces, and what rain and snow do to them
 - `src/lib/town.ts`: everything that stands still
 - `src/lib/vehicles.ts`: the van and traffic

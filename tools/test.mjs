@@ -118,6 +118,22 @@ tests['loading screen shows at once, then clears'] = async (keep) => {
   await page.waitForSelector('main[data-ready=true]', { state: 'attached' });
   await page.waitForSelector('#curtain', { state: 'hidden', timeout: 5000 });
 };
+if (SITE.startsWith('http')) tests['a phone gets a picture first and small files'] = async (keep) => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true }); keep(page);
+  let go; const gate = new Promise((done) => (go = done)); await page.route(/scene-.*\.js/, async (r) => { await gate; await r.continue(); }); // hold back the street
+  await page.goto(SITE, { waitUntil: 'commit' });
+  await page.waitForFunction(() => { const i = document.querySelector('#curtain img'); return i?.complete && i.naturalWidth > 0 && /phone/.test(i.currentSrc); });
+  go(); await page.waitForSelector('main[data-ready=true]', { state: 'attached' }); await page.waitForTimeout(3000);
+  const files = await page.evaluate(() => performance.getEntriesByType('resource').map((r) => ({ name: r.name, size: r.transferSize })));
+  const total = files.reduce((a, f) => a + f.size, 0); assert(total > 3e5 && total < 1e6, `${Math.round(total / 1000)} KB`);
+  assert.equal(new Set(files.map((f) => f.name)).size, files.length, 'nothing is fetched twice');
+};
+// The far end of the road is prepared last, so go there the moment the page is ready.
+tests['jumping ahead straight away still shows the street'] = async (keep) => {
+  const { page, bad } = await open(keep, 390, 844);
+  await page.evaluate(() => scrollTo(0, (document.querySelector('main').offsetHeight - innerHeight) * 0.93)); await page.waitForTimeout(3500);
+  assert.deepEqual(bad, []); assert.equal(await page.locator('header').evaluate((e) => e.classList.contains('day')), true);
+};
 // --- Copy that lifts to the middle of the screen on hover.
 const visit = async (page, id) => { await page.mouse.move(5, 300); await page.evaluate((id) => scrollTo(0, id === 'intro' ? 0 : +document.getElementById(id).dataset.scroll), id); await page.waitForTimeout(1500); };
 const box = (page, id) => page.locator('#' + id).evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width }; });

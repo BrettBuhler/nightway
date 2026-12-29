@@ -5,17 +5,17 @@ import { createAir, lit } from './air';
 import { createBloom, slim } from './bloom';
 import { createMaterials, grain, noise, world } from './materials';
 import type { Point, Spots } from './lift';
-import { CROSS, CROSSINGS, GANTRY, HOUSE, LENGTH, LIFTED, PANEL, RIVER, ROAD, ROOF, SNOW, START, at, centre, lean, ramp, roofAt } from './road';
+import { CROSS, CROSSINGS, GANTRY, HOUSE, LENGTH, LIFTED, PANEL, RIVER, ROAD, ROOF, SHARP, SNOW, START, at, centre, lean, ramp, roofAt, scrollLength, zoomFor } from './road';
 import { sky } from './sky';
 import { BAYS, buildTown, type Still } from './town';
 import { createVehicles, type Kind } from './vehicles';
 
-/** Copy is laid out this many times too big, then shrunk. Matches `zoom` on .card. */
-export const SHARP = 2;
 const FOV = 34, PITCH = 0.27, LAMPS = 4;
 const ease = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const snowy = (s: number) => ramp(SNOW[0], SNOW[1], s) * (1 - ramp(SNOW[2], SNOW[3], s));
 const pause = () => new Promise((r) => setTimeout(r));
+/** Part of the scene, for preparing on its own. */
+const only = (list: T.Object3D[]) => ({ traverse: (f: (o: T.Object3D) => void) => list.forEach(f), traverseVisible: (f: (o: T.Object3D) => void) => list.forEach(f) }) as T.Object3D;
 
 /** Two overlapping low beams with a soft cut-off. */
 const cookie = () => {
@@ -42,12 +42,14 @@ const createClock = (gl: WebGL2RenderingContext) => {
   };
 };
 
-export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
+/** phone: smaller pictures and lighter shadows. landed: skip the opening move, because a picture of the street is already showing. from: where along the road to start. */
+export const createScene = async (canvas: HTMLCanvasElement, { calm, phone, landed, from }: { calm: boolean; phone: boolean; landed: boolean; from: number }) => {
+  performance.mark('start');
   const renderer = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false, depth: false });
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFShadowMap;
   renderer.toneMapping = T.NoToneMapping;
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(FOV, 1, 500, 5000);
-  const m = await createMaterials(renderer); await pause();
+  const m = createMaterials(renderer, phone); await pause();
   const town = buildTown(m); await pause();
   const vehicles = createVehicles(m); await pause();
   const air = createAir(town.puffs);
@@ -60,12 +62,13 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
   }
 
   // --- Lights.
-  const sun = new T.DirectionalLight(0xffffff, 1); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 1.6; sun.shadow.radius = 2.4; sun.shadow.autoUpdate = false; // see `turns`
+  const sun = new T.DirectionalLight(0xffffff, 1); sun.castShadow = true; const SUN = phone ? 1024 : 2048; sun.shadow.mapSize.set(SUN, SUN); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 1.6; sun.shadow.radius = 2.4; sun.shadow.autoUpdate = false; // see `turns`
   const REACH = 1250; Object.assign(sun.shadow.camera, { left: -REACH, right: REACH, top: REACH, bottom: -REACH, near: 10, far: 6500 });
   const spot = (colour: number, angle: number, size: number) => { const l = new T.SpotLight(colour, 1, 1100, angle, 1, 2); if (size) { l.castShadow = true; l.shadow.mapSize.set(size, size); l.shadow.bias = -0.0008; l.shadow.normalBias = 1.2; l.shadow.radius = 3; l.shadow.camera.near = 12; l.shadow.camera.far = 900; } scene.add(l, l.target); return l; };
-  const beamLight = spot(0xffe6bd, 0.6, 1024); beamLight.map = cookie(); beamLight.shadow.autoUpdate = false; beamLight.shadow.camera.near = 6; beamLight.shadow.camera.far = 2200; beamLight.decay = 1.45; beamLight.distance = 1700;
-  const lampLights = Array.from({ length: LAMPS }, () => { const l = spot(0xffa65c, 1.16, 768); l.shadow.autoUpdate = false; return { l, now: -1 }; });
+  const beamLight = spot(0xffe6bd, 0.6, phone ? 512 : 1024); beamLight.map = cookie(); beamLight.shadow.autoUpdate = false; beamLight.shadow.camera.near = 6; beamLight.shadow.camera.far = 2200; beamLight.decay = 1.45; beamLight.distance = 1700;
+  const lampLights = Array.from({ length: LAMPS }, () => { const l = spot(0xffa65c, 1.16, phone ? 384 : 768); l.shadow.autoUpdate = false; return { l, now: -1 }; });
   const glowLights = [0, 1].map(() => spot(0xffffff, 1, 0));
+  if (phone && innerWidth < 700) for (const l of glowLights) scene.remove(l, l.target); // they light places beside the road that a narrow screen doesn't show, and every light makes each surface slower to prepare
   scene.add(sun, sun.target);
 
   // --- Vehicles near the camera, drawn as instances.
@@ -166,7 +169,7 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
   const best = Math.min(devicePixelRatio, 1.25);
   let w = 0, h = 0, zoom = 1, compact = false, ratio = 1; // ratio: how finely the street is drawn, compared with the screen
   const size = () => { const a = Math.round(w * best * ratio), b = Math.round(h * best * ratio); target.setSize(a, b); bloom.setSize(a, b); lens.uniforms.uSharp.value.set(1 / a, 1 / b, (1 - ratio) * 1.5); };
-  const resize = () => { shown = -1; w = innerWidth; h = innerHeight; zoom = Math.max(h / 900, w / 1500); if (w < 700) zoom = Math.max(w / 590, h / 1300); compact = w / zoom < 1380; camera.aspect = w / h; renderer.setPixelRatio(best); renderer.setSize(w, h, false); size(); filled = 1e9; };
+  const resize = () => { shown = -1; w = innerWidth; h = innerHeight; zoom = zoomFor(w, h); compact = w / zoom < 1380; camera.aspect = w / h; renderer.setPixelRatio(best); renderer.setSize(w, h, false); size(); filled = 1e9; };
   resize();
 
   // The moon sits where its reflection lands on the river as the van crosses the bridge.
@@ -174,14 +177,15 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
   const moonDir = (() => { const s = (RIVER[0] + RIVER[1]) / 2, spot = at(s + 40, 520), dist = 450 / Math.tan((FOV / 2) * (Math.PI / 180)); const e = new T.Vector3(centre(s), Math.cos(PITCH) * dist, -s + Math.sin(PITCH) * dist).sub(new T.Vector3(spot.x, -80, spot.y)).normalize(); return new T.Vector3(-e.x, e.y, -e.z); })();
   world.uMoonDir.value.copy(moonDir);
 
-  let last = START, speed = 0, brake = 0, turn = 0, roll = 0, found = 0, opening = calm ? 1 : 0, frame = 0, sprayed = 0;
+  let last = START, speed = 0, brake = 0, turn = 0, roll = 0, found = 0, opening = calm || landed ? 1 : 0, frame = 0, sprayed = 0;
   const vp = new T.Matrix4(), now3 = new T.Vector3(), nose = new T.Vector3(), ahead = new T.Vector3();
 
   const prev = new T.Vector3(centre(START), 0, -START), clock = createClock(renderer.getContext() as WebGL2RenderingContext);
 
   /** p: 0 to 1 along the route. time in seconds. focus: 1 softens and dims the street, so lifted copy stands out. away: see world.uAway. */
   const draw = (p: number, time: number, dt: number, focus = 0, away: number[] = [0, 0, 0, 0]) => {
-    if (calm && p === shown && focus === shownFocus && world.uAway.value.toArray().every((v, i) => v === away[i]) && found <= 0) return; // nothing to redraw
+    if (calm && p === shown && focus === shownFocus && world.uAway.value.toArray().every((v, i) => v === away[i]) && found <= 0 && !queue.length && !settling.length) return; // nothing to redraw
+    if (queue.length || settling.length) settle();
     shown = p; shownFocus = focus; world.uAway.value.fromArray(away); lens.uniforms.uFocus.value = focus;
     const s = START + p * (LENGTH - START - 60), now = sky(p), t = calm ? 4 : time; frame++;
     const v = dt > 0 ? (s - last) / dt : 0; last = s; const slowing = Math.abs(v) < Math.abs(speed) - 4;
@@ -208,7 +212,7 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
     lit.uAim.value.copy(aim); lit.uNose.value.copy(nose); lit.uAhead.value.copy(ahead); lit.uBeam.value = night; lit.uSnow.value = calm ? 0 : now.snow; lit.uMist.value = now.mist; lit.uSpan.value = Math.max(1, w / zoom / 1450, h / zoom / 1000); lit.uSunlight.value.setRGB(...now.sunColour).multiplyScalar(now.sun);
     const day = now.sun > 0.001; if (day) V.set(-Math.cos(now.rise), Math.sin(now.rise), -0.42).normalize(); else V.set(0.42, 1, -0.34).normalize();
     if (day) sun.color.setRGB(...now.sunColour); else sun.color.setRGB(0.55, 0.7, 1); sun.intensity = day ? now.sun : now.moon * 0.95;
-    const grain = (2 * REACH) / 2048, gx = Math.round(aim.x / grain) * grain, gz = Math.round((aim.z - 60) / grain) * grain; sun.target.position.set(gx, 0, gz); sun.position.set(gx, 0, gz).addScaledVector(V, 2800); sun.target.updateMatrixWorld(); const turnOf = frame % 4; if (turnOf === 1 || frame < 3) sun.shadow.needsUpdate = true; // One shadow map a frame: headlights, sun, headlights, a street lamp.
+    const grain = (2 * REACH) / SUN, gx = Math.round(aim.x / grain) * grain, gz = Math.round((aim.z - 60) / grain) * grain; sun.target.position.set(gx, 0, gz); sun.position.set(gx, 0, gz).addScaledVector(V, 2800); sun.target.updateMatrixWorld(); const turnOf = frame % 4; if (turnOf === 1 || frame < 3) sun.shadow.needsUpdate = true; // One shadow map a frame: headlights, sun, headlights, a street lamp.
     if (night > 0.01 && turnOf % 2 === 0) beamLight.shadow.needsUpdate = true;
 
     const first = Math.round((sc - 60) / 470 - LAMPS / 2 + 0.5);
@@ -259,17 +263,34 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
 
     clock.stop();
   };
-  // Prepare every surface now, so nothing stalls the first time it comes into view.
-  renderer.setRenderTarget(target); await renderer.compileAsync(scene, camera); fill(START, 1200);
-  const culled: T.Object3D[] = []; scene.traverse((k) => { if (k.frustumCulled) { culled.push(k); k.frustumCulled = false; } });
+  // Prepare what can be seen from here first. The rest of the road is prepared while people look at this part.
+  const near: T.Object3D[] = [], far: T.Mesh[] = [];
+  scene.traverse((k) => {
+    if (!(k instanceof T.Mesh)) return;
+    if (k.parent === town.root) { k.geometry.computeBoundingBox(); const b = k.geometry.boundingBox!; if (-b.max.z > from + 1700 || -b.min.z < from - 1500) { k.visible = false; far.push(k); return; } }
+    near.push(k);
+  });
+  const upload = async (list: Promise<T.Texture>[]) => { for (const t of list) { renderer.initTexture(await t); await pause(); } };
+  performance.mark('built');
+  renderer.setRenderTarget(target); await Promise.all([renderer.compileAsync(only(near), camera, scene).then(() => performance.mark('shaders')), upload(m.first).then(() => performance.mark('pictures'))]); fill(from, 1200);
+  const culled = near.filter((k) => k.frustumCulled); for (const k of culled) k.frustumCulled = false;
   target.setSize(32, 32); camera.position.set(0, 3000, 0); camera.lookAt(0, 0, -1); for (const { l } of lampLights) l.shadow.needsUpdate = true; sun.shadow.needsUpdate = true;
   renderer.setRenderTarget(target); renderer.render(scene, camera); for (const k of culled) k.frustumCulled = true; filled = 1e9; size(); await pause();
 
+  /** The rest of the road. Nearest first, a few pieces a frame, so nothing stalls. */
+  const queue: T.Mesh[] = []; let settling: T.Mesh[] = [];
+  const settle = () => { for (const k of settling) k.frustumCulled = true; settling = queue.splice(0, 3); for (const k of settling) { k.visible = true; k.frustumCulled = false; } };
+  const finish = async () => {
+    const start = (k: T.Mesh) => Math.abs(-k.geometry.boundingBox!.max.z - from);
+    await upload(m.later.map((load) => load())); renderer.setRenderTarget(target); await renderer.compileAsync(only(far), camera, scene);
+    queue.push(...far.sort((a, b) => start(a) - start(b))); performance.mark('rest'); shown = -1;
+  };
+
   const view = new T.Matrix4(), plane = new T.Matrix4(), X = new T.Vector3(), Y = new T.Vector3(), Z = new T.Vector3();
   return {
-    draw, resize, load: clock.read, quality: (q: number) => { if (q !== ratio) { ratio = q; size(); } },
+    draw, resize, finish, load: clock.read, quality: (q: number) => { if (q !== ratio) { ratio = q; size(); } },
     /** Page scroll needed to drive the whole route. */
-    pixels: () => (LENGTH - START - 60) * zoom,
+    pixels: () => scrollLength(w, h),
     /** Page scroll that puts a place in the middle of the screen. */
     scrollFor: (s: number) => Math.max(0, (s - START) * zoom - h * 0.235),
     /**

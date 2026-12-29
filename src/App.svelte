@@ -5,15 +5,19 @@
   import { book, name, nav, paint, stops, track, type Stop } from './content';
   import { createLift, type Spots } from './lib/lift';
   import { createPace } from './lib/pace';
-  import { LIFTED, PANEL } from './lib/road';
-  import { createScene, SHARP } from './lib/scene';
+  import { PHONE } from './lib/device';
+  import { startPictures } from './lib/pictures';
+  import { LENGTH, LIFTED, PANEL, SHARP, START, scrollLength } from './lib/road';
   import { clock } from './lib/sky';
 
-  type Scene = Awaited<ReturnType<typeof createScene>>;
+  // The street is most of the code, so the page doesn't wait for it.
+  const phone = matchMedia(PHONE).matches, street = import('./lib/scene');
+  startPictures(phone);
+  type Scene = Awaited<ReturnType<Awaited<typeof street>['createScene']>>;
   let canvas: HTMLCanvasElement;
   let scene: Scene | undefined;
   let calm = false;
-  let route = $state(14000);
+  let route = $state(scrollLength(innerWidth, innerHeight));
   let tops = $state<number[]>(stops.map(() => 0));
   let boxes = stops.map(() => ({ w: 0, h: 0 }));
   let time = $state('9:52 PM');
@@ -60,8 +64,8 @@
     let stop = () => {}, gone = false;
 
     (async () => {
-      await document.fonts.load("900 80px 'Overpass Variable'", 'ASLEEP');
-      const s = (scene = await createScene(canvas, calm));
+      const [{ createScene }] = await Promise.all([street, document.fonts.load("900 80px 'Overpass Variable'", 'ASLEEP')]);
+      const s = (scene = await createScene(canvas, { calm, phone, landed: !!document.querySelector('#curtain img'), from: START + Math.min(1, scrollY / route) * (LENGTH - START - 60) }));
       if (gone) return;
       const pace = createPace(s);
       const weigh = () => signs.forEach((e, i) => (boxes[i] = { w: e.offsetWidth / SHARP, h: e.offsetHeight / SHARP }));
@@ -93,7 +97,7 @@
         const still = scrollY === y0 && Math.abs(p - Math.min(1, scrollY / route)) < 1e-5 && up.focus.k === 0; y0 = scrollY;
         const dt = pace.tick(now, !still); if (!dt) return; t += dt; follow(dt);
         s.draw(p, t, dt, up.focus.k, up.state.flatMap(({ k }, i) => (k > 0 ? [[stops[i].s, Math.min(1, k * 40)]] : [])).concat([[0, 0], [0, 0]]).slice(0, 2).flat());
-        time = clock(p); moved = p > 0.004; day = p > 0.885; ready = true;
+        time = clock(p); moved = p > 0.004; day = p > 0.885; if (!ready) { ready = true; performance.mark('showing'); }
         stops.forEach((q, i) => {
           const { k, fade } = up.state[i], at = s.place(q, spot(q), boxes[i], k, up.tilt), style = signs[i].style, was = old[i], n = Math.min(1, Math.max(0, k));
           spots[i] = at?.spots ?? null;
@@ -107,7 +111,8 @@
       };
       const resize = () => { up.close(); s.resize(); measure(); };
       addEventListener('resize', resize);
-      next = requestAnimationFrame(frame);
+      next = requestAnimationFrame(frame); setTimeout(() => s.finish().catch(console.error), 200);
+      if (location.search === '?speed') setTimeout(() => import('./lib/speed').then((m) => m.report(pace.state)), 6000);
       stop = () => { up.stop(); cancelAnimationFrame(next); removeEventListener('resize', resize); watch.disconnect(); };
     })().catch((e) => { console.error(e); failed = true; document.getElementById('curtain')?.remove(); });
     return () => { gone = true; stop(); };
