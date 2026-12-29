@@ -11,6 +11,9 @@ const name = (i: number) => String(i).padStart(2, '0');
 const pieceAt = (s: number) => Math.min(STRIP.pieces - 1, Math.max(0, Math.floor((s - STRIP.from) / PIECE)));
 const ease = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
+/** For lines.ts: parts to leave out of the drawing. 1 headlights, 2 vehicles, 4 weather, 8 the sharp road. */
+export const probe = { skip: 0 };
+
 const files = new Map<string, Promise<Blob>>();
 const file = (n: string) => { let f = files.get(n); if (!f) files.set(n, (f = fetch(stripUrl(n)).then((r) => { if (!r.ok) throw new Error(`${n}: ${r.status}`); return r.blob(); }))); return f; };
 /** Which pieces a screen shows when the van is at s. */
@@ -158,10 +161,10 @@ export const createLite = async (canvas: HTMLCanvasElement, { calm, from }: { ca
     const at3 = [0, 1, 2].map((k) => slots.find((q) => q.i === low + k && q.ready)), start = (i: number) => { const { p: program, u } = use[i]; gl.useProgram(program); gl.uniform2f(u('uRes'), canvas.width, canvas.height); gl.uniform1f(u('uZoom'), zoom * (canvas.width / w)); gl.uniform1f(u('uS'), sc); gl.uniform1f(u('uCam'), cam); gl.uniform1f(u('uTime'), i ? t : calm ? 0 : time % 60); return u; };
     [...at3.map((q) => q?.t ?? small), small, cars].forEach((q, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, q); });
     let u = start(0); const got = at3.map((q) => (q ? (calm ? 1 : Math.min(1, (clock - q.since) * 5 + 0.01)) : 0));
-    gl.uniform3f(u('uGot'), got[0], got[1], got[2]); gl.uniform1f(u('uFirst'), low); gl.uniform1f(u('uNight'), night); gl.uniform1f(u('uBrake'), brake); gl.uniform1f(u('uHaze'), night * 0.2 * (0.6 + now.rain + now.snow + now.mist * 0.6)); gl.uniform4f(u('uVan'), o.x, vs, ax, as);
+    if (probe.skip & 8) got.fill(0); gl.uniform3f(u('uGot'), got[0], got[1], got[2]); gl.uniform1f(u('uFirst'), low); gl.uniform1f(u('uNight'), probe.skip & 1 ? 0 : night); gl.uniform1f(u('uBrake'), brake); gl.uniform1f(u('uHaze'), night * 0.2 * (0.6 + now.rain + now.snow + now.mist * 0.6)); gl.uniform4f(u('uVan'), o.x, vs, ax, as);
     gl.bindVertexArray(none); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    u = start(1); gl.uniform2f(u('uSun'), sun[0], sun[1]); gl.bindVertexArray(things3); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * 12); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
-    if (!calm) for (const [amount, snow, count] of [[now.rain, 0, RAIN], [now.snow, 1, SNOW]]) if (amount > 0.01) { u = start(2); gl.uniform4f(u('uFall'), amount, snow, 0, 0); gl.bindVertexArray(none); gl.drawArrays(gl.TRIANGLES, 0, count * 6); }
+    u = start(1); gl.uniform2f(u('uSun'), sun[0], sun[1]); gl.bindVertexArray(things3); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * 12); if (!(probe.skip & 2)) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+    if (!calm && !(probe.skip & 4)) for (const [amount, snow, count] of [[now.rain, 0, RAIN], [now.snow, 1, SNOW]]) if (amount > 0.01) { u = start(2); gl.uniform4f(u('uFall'), amount, snow, 0, 0); gl.bindVertexArray(none); gl.drawArrays(gl.TRIANGLES, 0, count * 6); }
   };
 
   const [a, b] = span(from); performance.mark('built');

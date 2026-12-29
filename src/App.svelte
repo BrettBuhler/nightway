@@ -100,14 +100,14 @@
       const watch = new ResizeObserver(weigh); signs.forEach((e) => watch.observe(e));
       // Write to the page only when something changed: every write costs the browser work.
       const old = stops.map(() => ({ css: '', k: -1, fade: '', z: '', shine: '', seen: false }));
-      let t = 0, y0 = -1, next = 0;
+      let t = 0, y0 = -1, next = 0, after: (() => void) | null = null;
       const frame = (now: number) => {
         next = requestAnimationFrame(frame);
         solid = scrollY >= route + innerHeight - 64; // the booking page has slid under the menu bar
         if (scrollY >= route + innerHeight && p > 0.9999) return; // the booking page covers the street
         const still = scrollY === y0 && Math.abs(p - Math.min(1, scrollY / route)) < 1e-5 && up.focus.k === 0; y0 = scrollY;
         const dt = pace.tick(now, !still); if (!dt) return; t += dt; follow(dt);
-        s.draw(p, t, dt, up.focus.k, up.state.flatMap(({ k }, i) => (k > 0 ? [[stops[i].s, Math.min(1, k * 40)]] : [])).concat([[0, 0], [0, 0]]).slice(0, 2).flat());
+        s.draw(p, t, dt, up.focus.k, up.state.flatMap(({ k }, i) => (k > 0 ? [[stops[i].s, Math.min(1, k * 40)]] : [])).concat([[0, 0], [0, 0]]).slice(0, 2).flat()); after?.();
         time = clock(p); moved = p > 0.004; day = p > 0.885; if (!ready) { ready = true; performance.mark('showing'); }
         stops.forEach((q, i) => {
           const { k, fade } = up.state[i], at = s.place(q, spot(q), boxes[i], k, up.tilt), style = signs[i].style, was = old[i], n = Math.min(1, Math.max(0, k));
@@ -124,6 +124,7 @@
       addEventListener('resize', resize);
       next = requestAnimationFrame(frame); setTimeout(() => s.finish().catch(console.error), 200);
       if (location.search === '?speed') setTimeout(() => import('./lib/speed').then((m) => m.report(pace.state)), 6000);
+      if (lite && location.search === '?lines') setTimeout(() => import('./lib/lines').then((m) => m.check(canvas, (f) => (after = f))), 3000);
       stop = () => { up.stop(); cancelAnimationFrame(next); removeEventListener('resize', resize); watch.disconnect(); };
     })().catch((e) => { console.error(e); failed = true; document.getElementById('curtain')?.remove(); });
     return () => { gone = true; stop(); };

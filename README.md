@@ -46,6 +46,7 @@ How it loads quickly:
 - Small screens that do run the 3D street get smaller surface pictures from `src/tex/small`, made by `node tools/small-textures.mjs`
 - On wide screens only the opening stretch is prepared before the street shows. The rest follows
 - Add `?speed` to the address to see load times and frame rate on a real device
+- Add `?lines` on a phone to look for stray lines across the road and find which part of the drawing causes them
 
 **After changing the street, its light or the painted words**, remake the phone version, or phones will show the old one:
 
