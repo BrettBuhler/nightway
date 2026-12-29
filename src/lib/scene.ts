@@ -42,13 +42,16 @@ const createClock = (gl: WebGL2RenderingContext) => {
   };
 };
 
-/** phone: smaller pictures and lighter shadows. landed: skip the opening move, because a picture of the street is already showing. from: where along the road to start. */
-export const createScene = async (canvas: HTMLCanvasElement, { calm, phone, landed, from }: { calm: boolean; phone: boolean; landed: boolean; from: number }) => {
+/**
+ * phone: smaller pictures and lighter shadows. landed: skip the opening move, because a picture of the street is already showing. from: where along the road to start.
+ * bake: for tools/bake.mjs. An empty street seen without perspective, at this many pixels per unit.
+ */
+export const createScene = async (canvas: HTMLCanvasElement, { calm, phone, landed, from, bake = 0 }: { calm: boolean; phone: boolean; landed: boolean; from: number; bake?: number }) => {
   performance.mark('start');
   const renderer = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false, depth: false });
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFShadowMap;
   renderer.toneMapping = T.NoToneMapping;
-  const scene = new T.Scene(), camera = new T.PerspectiveCamera(FOV, 1, 500, 5000);
+  const scene = new T.Scene(), camera = bake ? new T.OrthographicCamera(-1, 1, 1, -1, 500, 5000) : new T.PerspectiveCamera(FOV, 1, 500, 5000);
   const m = createMaterials(renderer, phone); await pause();
   const town = buildTown(m); await pause();
   const vehicles = createVehicles(m); await pause();
@@ -163,13 +166,14 @@ export const createScene = async (canvas: HTMLCanvasElement, { calm, phone, land
         c = mix(c, vec3(0.039, 0.063, 0.157), 0.5 * clamp((length((vP - vec2(0.5, 0.45)) / vec2(0.707, 0.778)) - 0.5) / 0.7, 0.0, 1.0)); // darker towards the corners
         c += (hash(gl_FragCoord.xy + fract(uTime) * 917.0) - 0.5) * (0.032 - 0.018 * l); gl_FragColor = vec4(c, 1.0); }`,
   });
+  if (bake) for (const [from, to] of [['0.85 * smoothstep(0.12, 0.62, r2)', '0.0'], ['0.5 * clamp((length(', '0.0 * clamp((length('], ['(0.032 - 0.018 * l)', '0.0'], ['* 0.0035', '* 0.0']]) { if (!lens.fragmentShader.includes(from)) throw new Error('lens changed'); lens.fragmentShader = lens.fragmentShader.replace(from, to); } // the page adds its own lens
   const lensScene = new T.Scene(), flat = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), screen = new T.Mesh(new T.PlaneGeometry(2, 2), lens); screen.frustumCulled = false; lensScene.add(screen);
 
   let shown = -1, shownFocus = 0; // the last frame drawn
   const best = Math.min(devicePixelRatio, 1.25);
   let w = 0, h = 0, zoom = 1, compact = false, ratio = 1; // ratio: how finely the street is drawn, compared with the screen
   const size = () => { const a = Math.round(w * best * ratio), b = Math.round(h * best * ratio); target.setSize(a, b); bloom.setSize(a, b); lens.uniforms.uSharp.value.set(1 / a, 1 / b, (1 - ratio) * 1.5); };
-  const resize = () => { shown = -1; w = innerWidth; h = innerHeight; zoom = zoomFor(w, h); compact = w / zoom < 1380; camera.aspect = w / h; renderer.setPixelRatio(best); renderer.setSize(w, h, false); size(); filled = 1e9; };
+  const resize = () => { shown = -1; w = innerWidth; h = innerHeight; zoom = bake || zoomFor(w, h); compact = w / zoom < 1380; if (camera instanceof T.PerspectiveCamera) camera.aspect = w / h; else Object.assign(camera, { left: -w / zoom / 2, right: w / zoom / 2, top: h / zoom / 2, bottom: -h / zoom / 2 }); renderer.setPixelRatio(best); renderer.setSize(w, h, false); size(); filled = 1e9; };
   resize();
 
   // The moon sits where its reflection lands on the river as the van crosses the bridge.
@@ -195,7 +199,7 @@ export const createScene = async (canvas: HTMLCanvasElement, { calm, phone, land
 
     // Camera: a drone that trails the van and leans back a little at speed.
     const back = h * 0.235 / zoom, sc = s + back, dist = (h / zoom / 2 / Math.tan((FOV / 2) * (Math.PI / 180))) * (1 + rush * 0.05 + (1 - land) * 0.42), pitch = PITCH + (1 - land) * 0.42 + rush * 0.03;
-    aim.set(centre(s) * 0.8 + centre(s + 260) * 0.2, 0, -sc);
+    aim.set(bake ? centre(sc) : centre(s) * 0.8 + centre(s + 260) * 0.2, 0, -sc);
     eye.set(aim.x + (calm ? 0 : Math.sin(time * 0.37) * 3), Math.cos(pitch) * dist, aim.z + Math.sin(pitch) * dist);
     camera.position.copy(eye); camera.up.set(0, 0, -1); camera.lookAt(aim); camera.near = dist * 0.35; camera.far = dist * 2.4; camera.updateProjectionMatrix(); camera.updateMatrixWorld(); vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
 
@@ -207,12 +211,12 @@ export const createScene = async (canvas: HTMLCanvasElement, { calm, phone, land
     const wipe = now.rain > 0.05 && !calm ? 0.5 - 0.5 * Math.cos(time * 5.4) : 0; wipers.forEach((a) => (a.rotation.y = Math.PI / 2 + 0.12 + wipe * 1.5));
 
     // Sky and lights.
-    const night = 1 - ease(0.05, 2.6, now.sun); found = Math.max(0, found - dt * 0.4);
+    const night = bake ? 0 : 1 - ease(0.05, 2.6, now.sun); found = Math.max(0, found - dt * 0.4);
     world.uTime.value = t; world.uRain.value = calm ? 0 : now.rain; world.uWet.value = now.wet; world.uWindows.value = now.windows; world.uLamps.value = now.lamps; world.uVan.value = s; world.uDome.value.setRGB(...now.dome); world.uCamPos.value.copy(eye); world.uMoon.value = now.moon;
     lit.uAim.value.copy(aim); lit.uNose.value.copy(nose); lit.uAhead.value.copy(ahead); lit.uBeam.value = night; lit.uSnow.value = calm ? 0 : now.snow; lit.uMist.value = now.mist; lit.uSpan.value = Math.max(1, w / zoom / 1450, h / zoom / 1000); lit.uSunlight.value.setRGB(...now.sunColour).multiplyScalar(now.sun);
     const day = now.sun > 0.001; if (day) V.set(-Math.cos(now.rise), Math.sin(now.rise), -0.42).normalize(); else V.set(0.42, 1, -0.34).normalize();
     if (day) sun.color.setRGB(...now.sunColour); else sun.color.setRGB(0.55, 0.7, 1); sun.intensity = day ? now.sun : now.moon * 0.95;
-    const grain = (2 * REACH) / SUN, gx = Math.round(aim.x / grain) * grain, gz = Math.round((aim.z - 60) / grain) * grain; sun.target.position.set(gx, 0, gz); sun.position.set(gx, 0, gz).addScaledVector(V, 2800); sun.target.updateMatrixWorld(); const turnOf = frame % 4; if (turnOf === 1 || frame < 3) sun.shadow.needsUpdate = true; // One shadow map a frame: headlights, sun, headlights, a street lamp.
+    const grain = (2 * REACH) / SUN, gx = Math.round(aim.x / grain) * grain, gz = Math.round((aim.z - 60) / grain) * grain; sun.target.position.set(gx, 0, gz); sun.position.set(gx, 0, gz).addScaledVector(V, 2800); sun.target.updateMatrixWorld(); const turnOf = frame % 4; if (bake || turnOf === 1 || frame < 3) sun.shadow.needsUpdate = true; // One shadow map a frame: headlights, sun, headlights, a street lamp.
     if (night > 0.01 && turnOf % 2 === 0) beamLight.shadow.needsUpdate = true;
 
     const first = Math.round((sc - 60) / 470 - LAMPS / 2 + 0.5);
@@ -220,7 +224,7 @@ export const createScene = async (canvas: HTMLCanvasElement, { calm, phone, land
       const k = first + i, slot = lampLights[((k % LAMPS) + LAMPS) % LAMPS], lamp = town.lamps[k], q = lit.uLamp.value[((k % LAMPS) + LAMPS) % LAMPS];
       const flick = k === 3 && !calm ? 0.8 + 0.2 * Math.sign(Math.sin(time * 7) + Math.sin(time * 17.3) + 0.9) : 1, on = lamp ? now.lamps * flick : 0;
       slot.l.intensity = on * 520000 * (1 - 0.6 * snowy(lamp?.s ?? 0)); q.w = on; if (lamp) { q.set(lamp.head.x, lamp.head.y, lamp.head.z, on); slot.l.position.copy(lamp.head); slot.l.target.position.set(lamp.head.x, 0, lamp.head.z - 0.5); slot.l.target.updateMatrixWorld(); }
-      if (on > 0.01 && (slot.now !== k || (turnOf === 3 && (frame >> 2) % LAMPS === i))) { slot.now = k; slot.l.shadow.needsUpdate = true; }
+      if (on > 0.01 && (bake || slot.now !== k || (turnOf === 3 && (frame >> 2) % LAMPS === i))) { slot.now = k; slot.l.shadow.needsUpdate = true; }
     }
     beamLight.position.copy(nose); beamLight.position.y = 56; beamLight.target.position.copy(nose).addScaledVector(ahead, 420); beamLight.target.position.y = -40; beamLight.target.updateMatrixWorld(); beamLight.intensity = night * 180000 * (1 - 0.72 * snowy(s));
     glowLights.forEach((l, i) => { let best: (typeof town.glows)[number] | undefined, d = 1e9; town.glows.forEach((g, j) => { if (j % 2 === i && Math.abs(g.s - sc) < d) { d = Math.abs(g.s - sc); best = g; } }); if (!best) return; l.position.copy(best.at); l.target.position.set(best.at.x, 0, best.at.z - 0.5); l.target.updateMatrixWorld(); l.color.copy(best.colour); l.angle = best.angle; l.intensity = d < 2200 && !(compact && best.power === 0.3) ? best.power * 420000 * (best.s === HOUSE ? night : Math.max(now.lamps, 0.0)) : 0; });
@@ -230,11 +234,11 @@ export const createScene = async (canvas: HTMLCanvasElement, { calm, phone, land
     for (const k of kinds) fleet[k].n = 0; bulbCount = poolCount = 0;
     const add = (k: Kind, matrix: T.Matrix4, colour: T.Color) => { const f = fleet[k]; if (f.n >= MAX) return; f.body.setMatrixAt(f.n, matrix); f.body.setColorAt(f.n, colour); f.trim.setMatrixAt(f.n++, matrix); };
     for (const k of kinds) for (const c of town.cars[k]) if (Math.abs(c.s - sc) < near) add(k, c.matrix, c.colour);
-    for (const c of lanes) {
+    if (!bake) for (const c of lanes) {
       const L = 17000, q = ((((c.from + c.dir * c.speed * (calm ? 0 : time)) % L) + L) % L) - 900; if (Math.abs(q - sc) > near + 360 || q > 14520) continue; // the last stretch is empty
       const a = at(q, c.dir * 123), bend = lean(q); M.makeRotationY(-bend + (c.dir < 0 ? Math.PI : 0)).setPosition(a.x, 0, a.y); add(c.kind, M, c.colour); lamps(c.kind, M, night, 2.2 * night, true);
     }
-    for (const c of waiting) {
+    if (!bake) for (const c of waiting) {
       if (Math.abs(c.c - sc) > near) continue; const gone = Math.max(0, s - (c.c + CROSS + 130)), off = c.k * (ROAD + 175) - c.k * Math.pow(gone, 1.12) * 0.8; if (Math.abs(off) > 1900) continue;
       const a = at(c.c - c.k * -58, off); M.makeRotationY(-a.a + (c.k > 0 ? Math.PI / 2 : -Math.PI / 2)).setPosition(a.x, 0, a.y); add(c.kind, M, c.colour); lamps(c.kind, M, night, (gone > 0 ? 2.2 : 6) * night, true);
     }
@@ -243,7 +247,7 @@ export const createScene = async (canvas: HTMLCanvasElement, { calm, phone, land
     if (found > 0) for (const i of [-1, 1]) for (const z of [-60, 0, 60]) bulb(M, i * 35, 80, z, 3, 3, 5, C.copy(AMBER).multiplyScalar(12 * Math.min(1, found) * (0.55 + 0.45 * Math.sin(time * 12))));
     M2.compose(V.set(0, 26, -100), Q.identity(), S.set(420, 1, 640)).premultiply(M); pools.setMatrixAt(poolCount, M2); pools.setColorAt(poolCount, C.copy(HEAD).multiplyScalar(night * 0.10 * (0.6 + now.rain + now.snow + now.mist * 0.6)));
     M2.compose(V.set(0, 2.2, 135), Q.identity(), S.set(250, 1, 230)).premultiply(M); poolsRed.setMatrixAt(poolCount, M2); poolsRed.setColorAt(poolCount, C.copy(RED).multiplyScalar(night * (0.1 + brake * 0.3)));
-    pools.count = poolsRed.count = poolCount + 1; bulbs.count = bulbCount; for (const q of [pools, poolsRed, bulbs]) { q.instanceMatrix.needsUpdate = true; q.instanceColor!.needsUpdate = true; }
+    pools.count = poolsRed.count = bake ? 0 : poolCount + 1; bulbs.count = bake ? 0 : bulbCount; van.visible = !bake; for (const q of [pools, poolsRed, bulbs]) { q.instanceMatrix.needsUpdate = true; q.instanceColor!.needsUpdate = true; }
 
     world.uTrack.value = t * 34; let n = 0;
     if (Math.abs(4250 - sc) < reach + 400) BAYS.forEach((d, b) => { for (let i = 0; i < 6; i++) { const u = (t * 34 + i * 32 + b * 11) % 191, a = at(d + ((i * 7) % 5) * 3 - 6, -694 + u), wide = 15 + ((i * 7 + b * 5) % 11), tall = 12 + ((i * 5 + b * 3) % 14); M.compose(V.set(a.x, 32 + tall / 2, a.y), Q.setFromAxisAngle(S.set(0, 1, 0), -a.a + ((i * 1.7 + b) % 0.5) - 0.25 + Math.PI / 2 * (i % 2)), S.set(wide, tall, wide * 1.3)); const drop = u > 184 || u < 5 ? 0 : 1; if (drop) crates.setMatrixAt(n++, M); } });
@@ -267,7 +271,7 @@ export const createScene = async (canvas: HTMLCanvasElement, { calm, phone, land
   const near: T.Object3D[] = [], far: T.Mesh[] = [];
   scene.traverse((k) => {
     if (!(k instanceof T.Mesh)) return;
-    if (k.parent === town.root) { k.geometry.computeBoundingBox(); const b = k.geometry.boundingBox!; if (-b.max.z > from + 1700 || -b.min.z < from - 1500) { k.visible = false; far.push(k); return; } }
+    if (k.parent === town.root && !bake) { k.geometry.computeBoundingBox(); const b = k.geometry.boundingBox!; if (-b.max.z > from + 1700 || -b.min.z < from - 1500) { k.visible = false; far.push(k); return; } }
     near.push(k);
   });
   const upload = async (list: Promise<T.Texture>[]) => { for (const t of list) { renderer.initTexture(await t); await pause(); } };
@@ -322,5 +326,13 @@ export const createScene = async (canvas: HTMLCanvasElement, { calm, phone, land
     /** Too narrow to see the roofs, so copy moves to signs over the road. */
     narrow: () => compact,
     find: () => { found = 1.8; },
+    /** For tools/bake.mjs: one vehicle on its own, over black or white, lit as it would be at p. */
+    portrait: (kind: Kind, paint: number | string, p: number, white: boolean) => {
+      shown = -1; draw(p, 4, 0.02); const f = fleet[kind], seen = scene.children.map((k) => k.visible);
+      for (const k of scene.children) if (!(k instanceof T.Light)) k.visible = k === f.body || k === f.trim;
+      f.body.count = f.trim.count = 1; f.body.setMatrixAt(0, M.makeTranslation(aim.x, 0, aim.z)); f.trim.setMatrixAt(0, M); f.body.setColorAt(0, C.set(paint)); f.body.instanceMatrix.needsUpdate = f.trim.instanceMatrix.needsUpdate = f.body.instanceColor!.needsUpdate = true;
+      scene.background = new T.Color(white ? 0xffffff : 0); lens.uniforms.uGlow.value = 0; renderer.setRenderTarget(target); renderer.render(scene, camera); renderer.setRenderTarget(null); renderer.render(lensScene, flat);
+      scene.background = null; scene.children.forEach((k, i) => (k.visible = seen[i]));
+    },
   };
 };

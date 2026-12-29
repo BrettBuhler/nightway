@@ -2,6 +2,7 @@
 import { chromium } from 'playwright-core';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
+import sharp from 'sharp';
 const executablePath = process.env.BROWSER_PATH ?? '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser';
 // SITE: test a hosted copy in place of the offline file.
 const SITE = process.env.SITE ?? 'file://' + resolve('dist/index.html');
@@ -118,16 +119,39 @@ tests['loading screen shows at once, then clears'] = async (keep) => {
   await page.waitForSelector('main[data-ready=true]', { state: 'attached' });
   await page.waitForSelector('#curtain', { state: 'hidden', timeout: 5000 });
 };
-if (SITE.startsWith('http')) tests['a phone gets a picture first and small files'] = async (keep) => {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true }); keep(page);
-  let go; const gate = new Promise((done) => (go = done)); await page.route(/scene-.*\.js/, async (r) => { await gate; await r.continue(); }); // hold back the street
-  await page.goto(SITE, { waitUntil: 'commit' });
-  await page.waitForFunction(() => { const i = document.querySelector('#curtain img'); return i?.complete && i.naturalWidth > 0 && /phone/.test(i.currentSrc); });
-  go(); await page.waitForSelector('main[data-ready=true]', { state: 'attached' }); await page.waitForTimeout(3000);
-  const files = await page.evaluate(() => performance.getEntriesByType('resource').map((r) => ({ name: r.name, size: r.transferSize })));
-  const total = files.reduce((a, f) => a + f.size, 0); assert(total > 3e5 && total < 1e6, `${Math.round(total / 1000)} KB`);
-  assert.equal(new Set(files.map((f) => f.name)).size, files.length, 'nothing is fetched twice');
-};
+if (SITE.startsWith('http')) {
+  const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
+  const lit = (page, x, y) => page.screenshot({ clip: { x, y, width: 60, height: 60 } }).then((b) => sharp(b).stats()).then((s) => s.channels.slice(0, 3).reduce((a, c) => a + c.mean, 0) / 3);
+  tests['a phone gets a picture first, small files and no 3D engine'] = async (keep) => {
+    const page = await browser.newPage(phone); keep(page);
+    let go; const gate = new Promise((done) => (go = done)); await page.route(/cars-.*\.webp/, async (r) => { await gate; await r.continue(); }); // hold back the street
+    await page.goto(SITE, { waitUntil: 'commit' });
+    await page.waitForFunction(() => { const i = document.querySelector('#curtain img'); return i?.complete && i.naturalWidth > 0 && /phone/.test(i.currentSrc); });
+    go(); await page.waitForSelector('main[data-ready=true]', { state: 'attached' });
+    const read = () => page.evaluate(() => performance.getEntriesByType('resource').map((r) => ({ name: r.name, size: r.transferSize, end: r.responseEnd })));
+    const early = (await read()).filter((f) => f.end).reduce((a, f) => a + f.size, 0); assert(early < 5e5, `${Math.round(early / 1000)} KB before it shows`);
+    await page.waitForFunction(() => performance.getEntriesByName('rest').length); const files = await read(), total = files.reduce((a, f) => a + f.size, 0);
+    assert(total > 6e5 && total < 1.4e6, `${Math.round(total / 1000)} KB in all`); assert(!files.some((f) => /scene|lift/.test(f.name)), 'no 3D engine');
+    assert.equal(new Set(files.map((f) => f.name)).size, files.length, 'nothing is fetched twice');
+  };
+  tests['a phone turned sideways gets the full street at the same place'] = async (keep) => {
+    const page = await browser.newPage(phone), bad = []; keep(page); page.on('pageerror', (e) => bad.push(e.message)); page.on('console', (m) => m.type() === 'error' && bad.push(m.text()));
+    await page.goto(SITE); await page.waitForSelector('main[data-ready=true]', { state: 'attached' });
+    await page.evaluate(() => scrollTo(0, (document.querySelector('main').offsetHeight - innerHeight) * 0.5)); await page.waitForTimeout(1500); const was = await page.textContent('time');
+    await page.setViewportSize({ width: 844, height: 390 }); await page.waitForSelector('main[data-ready=true]', { state: 'attached' }); await page.waitForTimeout(2000);
+    const mins = (t) => { const [, h, m] = t.match(/(\d+):(\d+)/); return (h % 12) * 60 + +m; }; assert(Math.abs(mins(await page.textContent('time')) - mins(was)) < 12, `${was} became ${await page.textContent('time')}`);
+    assert(await page.evaluate(() => performance.getEntriesByType('resource').some((r) => /scene/.test(r.name)))); assert.deepEqual(bad, []);
+  };
+  tests['a phone with no signal shows a rough street, then sharpens it'] = async (keep) => {
+    const page = await browser.newPage(phone); keep(page); let down = true, tries = 0;
+    await page.route(/assets\/(0[4-9]|1\d)-.*\.avif/, (r) => { tries++; return down ? r.abort() : r.continue(); });
+    await page.goto(SITE); await page.waitForSelector('main[data-ready=true]', { state: 'attached' }); await page.waitForTimeout(1500);
+    await page.evaluate(() => scrollTo(0, (document.querySelector('main').offsetHeight - innerHeight) * 0.96)); await page.waitForTimeout(2500);
+    assert(await lit(page, 240, 330) > 60, 'the road is there, in rough'); assert(tries < 60, `${tries} tries`);
+    const rough = await page.screenshot(); down = false; await page.waitForTimeout(4500); const sharpness = async (b) => { const small = await sharp(b).extract({ left: 300, top: 400, width: 600, height: 700 }).resize(200).greyscale().png().toBuffer(); return (await sharp(small).convolve({ width: 3, height: 3, kernel: [0, -1, 0, -1, 4, -1, 0, -1, 0], offset: 128, scale: 1 }).stats()).channels[0].stdev; }; // shrunk first, so film grain doesn't count
+    const [before, after] = [await sharpness(rough), await sharpness(await page.screenshot())]; assert(after > 1.5 * before, `sharpness ${before} became ${after}`);
+  };
+}
 // The far end of the road is prepared last, so go there the moment the page is ready.
 tests['jumping ahead straight away still shows the street'] = async (keep) => {
   const { page, bad } = await open(keep, 390, 844);

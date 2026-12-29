@@ -26,7 +26,6 @@ const online = (): Plugin[] => [{
       const meta = (key: 'name' | 'property', name: string, content: string) => ({ tag: 'meta', attrs: { [key]: name, content }, injectTo: 'head' as const });
       const early = Object.values(bundle ?? {}).flatMap((f): Record<string, string>[] => {
         const href = `/${f.fileName}`;
-        if (f.type === 'chunk') return f.name === 'scene' ? [{ rel: 'modulepreload', href }] : [];
         if (/overpass(-mono)?-latin-wght-normal.*\.woff2$/.test(href)) return [{ rel: 'preload', href, as: 'font' }];
         return [];
       });

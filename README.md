@@ -41,10 +41,18 @@ After that, every push to `main` updates the site. `.node-version` sets the Node
 
 How it loads quickly:
 
-- The first picture is in `src/first`. After changing the opening, remake it: `npm run build && node tools/first-picture.mjs`
-- Phones get the smaller surface pictures in `src/tex/small`, made by `node tools/small-textures.mjs`
-- Only the opening stretch is prepared before the street shows. The rest follows
+- Phones don't run the 3D street. `node tools/bake.mjs` photographs all of it at full quality into `src/strip`, each part lit for the time the van gets there. `src/lib/lite.ts` slides that picture along and draws the van, traffic, headlights, rain and snow on top. A phone turned sideways switches to the 3D street
+- The first picture is in `src/first`
+- Small screens that do run the 3D street get smaller surface pictures from `src/tex/small`, made by `node tools/small-textures.mjs`
+- On wide screens only the opening stretch is prepared before the street shows. The rest follows
 - Add `?speed` to the address to see load times and frame rate on a real device
+
+**After changing the street, its light or the painted words**, remake the phone version, or phones will show the old one:
+
+    node tools/bake.mjs
+    npm run build && npm run build:site && node tools/first-picture.mjs && npm run build:site
+
+Signs, prices and the booking form are ordinary text, so they never need this.
 
 To test a running copy: `SITE=http://127.0.0.1:8788/ npm test`
 
@@ -72,6 +80,7 @@ Files:
 - `src/lib/air.ts`: rain, snow, steam, mist, spray, birds
 - `src/lib/bloom.ts`: glow
 - `src/lib/scene.ts`: camera, lights and each frame
+- `src/lib/lite.ts`, `src/lib/strip.ts`: the phone version
 
 ## Credits
 

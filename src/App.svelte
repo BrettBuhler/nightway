@@ -1,21 +1,24 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { gsap } from 'gsap';
   import Morning from './Morning.svelte';
   import { book, name, nav, paint, stops, track, type Stop } from './content';
-  import { createLift, type Spots } from './lib/lift';
+  import type { createLift, Spots } from './lib/lift';
+  import { createLite, startLite } from './lib/lite';
   import { createPace } from './lib/pace';
   import { PHONE } from './lib/device';
-  import { startPictures } from './lib/pictures';
+  import { hasStrip, startPictures } from './lib/pictures';
   import { LENGTH, LIFTED, PANEL, SHARP, START, scrollLength } from './lib/road';
   import { clock } from './lib/sky';
 
-  // The street is most of the code, so the page doesn't wait for it.
-  const phone = matchMedia(PHONE).matches, street = import('./lib/scene');
-  startPictures(phone);
-  type Scene = Awaited<ReturnType<Awaited<typeof street>['createScene']>>;
+  /** again: the window changed shape, so the page started over at this point of the drive. */
+  let { again = -1, wide }: { again?: number; /** Called when a phone is turned sideways and needs the full street. */ wide: (p: number) => void } = $props();
+  // A narrow screen gets the light version. The full street is most of the code, so only wide screens download it, and the page doesn't wait for it.
+  const lite = hasStrip && innerWidth < 700;
+  const phone = matchMedia(PHONE).matches, street = lite ? null : import('./lib/scene'), lifting = lite ? null : import('./lib/lift');
+  if (lite) startLite(START); else startPictures(phone);
+  type Scene = Awaited<ReturnType<(typeof import('./lib/scene'))['createScene']>>;
   let canvas: HTMLCanvasElement;
-  let scene: Scene | undefined;
+  let scene: Pick<Scene, 'scrollFor' | 'find'> | undefined;
   let calm = false;
   let route = $state(scrollLength(innerWidth, innerHeight));
   let tops = $state<number[]>(stops.map(() => 0));
@@ -40,12 +43,17 @@
     e.preventDefault();
     const i = stops.findIndex((q) => q.id === to), target = document.getElementById(to)!;
     const top = i < 0 ? target.getBoundingClientRect().top + scrollY : scene.scrollFor(spot(stops[i]));
-    const at = { y: scrollY };
+    const from = scrollY;
     const done = () => target.focus({ preventScroll: true });
     if (calm) { scrollTo(0, top); done(); return; }
-    const trip = gsap.to(at, { y: top, duration: Math.min(4.5, 1 + Math.abs(top - scrollY) / 3200), ease: 'power2.inOut', onUpdate: () => scrollTo(0, at.y), onComplete: done });
-    addEventListener('wheel', () => trip.kill(), { once: true, passive: true });
-    addEventListener('touchstart', () => trip.kill(), { once: true, passive: true });
+    const long = Math.min(4500, 1000 + Math.abs(top - from) / 3.2), began = performance.now(), trip = new AbortController(), stop = () => trip.abort();
+    const step = (now: number) => {
+      if (trip.signal.aborted) return;
+      const t = Math.min(1, Math.max(0, (now - began) / long)); scrollTo(0, from + (top - from) * (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2));
+      if (t < 1) requestAnimationFrame(step); else { stop(); done(); }
+    };
+    requestAnimationFrame(step);
+    for (const k of ['wheel', 'touchstart']) addEventListener(k, stop, { passive: true, signal: trip.signal });
   };
 
   const find = (e: SubmitEvent) => {
@@ -64,8 +72,10 @@
     let stop = () => {}, gone = false;
 
     (async () => {
-      const [{ createScene }] = await Promise.all([street, document.fonts.load("900 80px 'Overpass Variable'", 'ASLEEP')]);
-      const s = (scene = await createScene(canvas, { calm, phone, landed: !!document.querySelector('#curtain img'), from: START + Math.min(1, scrollY / route) * (LENGTH - START - 60) }));
+      if (again >= 0) scrollTo(0, again * route);
+      const at = START + Math.min(1, scrollY / route) * (LENGTH - START - 60);
+      const full = async () => { const [{ createScene }] = await Promise.all([street!, document.fonts.load("900 80px 'Overpass Variable'", 'ASLEEP')]); return createScene(canvas, { calm, phone, landed: !!document.querySelector('#curtain img'), from: at }); };
+      const s = lite ? await createLite(canvas, { calm, from: at }) : await full(); scene = s;
       if (gone) return;
       const pace = createPace(s);
       const weigh = () => signs.forEach((e, i) => (boxes[i] = { w: e.offsetWidth / SHARP, h: e.offsetHeight / SHARP }));
@@ -85,7 +95,8 @@
         pull = (pull - k * push) * e; p = to + (gap + push) * e; if (Math.abs(p - to) < 1e-7) { p = to; pull = 0; }
       };
       const spots: (Spots | null)[] = stops.map(() => null);
-      const up = (lift = createLift({ count: stops.length, calm, allowed: () => ready && !narrow, spots: (i) => spots[i], sign: (i) => signs[i], changed: (i) => (lifted = i) }));
+      const still = { focus: { k: 0 }, tilt: { x: 0, y: 0 }, state: stops.map(() => ({ k: 0, fade: 1 })), close: () => {}, stop: () => {} };
+      const up = !lifting ? still : (lift = (await lifting).createLift({ count: stops.length, calm, allowed: () => ready && !narrow, spots: (i) => spots[i], sign: (i) => signs[i], changed: (i) => (lifted = i) }));
       const watch = new ResizeObserver(weigh); signs.forEach((e) => watch.observe(e));
       // Write to the page only when something changed: every write costs the browser work.
       const old = stops.map(() => ({ css: '', k: -1, fade: '', z: '', shine: '', seen: false }));
@@ -109,7 +120,7 @@
           const z = i === lifted ? '3' : k > 0.001 ? '2' : ''; if (z !== was.z) style.zIndex = was.z = z;
         });
       };
-      const resize = () => { up.close(); s.resize(); measure(); };
+      const resize = () => { if (lite && innerWidth >= 700) return wide(p); up.close(); s.resize(); measure(); };
       addEventListener('resize', resize);
       next = requestAnimationFrame(frame); setTimeout(() => s.finish().catch(console.error), 200);
       if (location.search === '?speed') setTimeout(() => import('./lib/speed').then((m) => m.report(pace.state)), 6000);

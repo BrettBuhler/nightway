@@ -67,7 +67,7 @@ Three details sell it: rain streaks that show only inside the light, windows swi
 | SVG, drawn in Figma or Affinity | Buildings, trees and cars, turned into image sheets |
 | HTML for all real text | Stays sharp and readable by screen readers |
 
-**Changed:** the first build was flat 2D in PixiJS. It moved to three.js when the style became photoreal.
+**Changed:** the first build was flat 2D in PixiJS. It moved to three.js when the style became photoreal. Phones now get that street as a picture made ahead of time, with everything that moves drawn on top.
 
 ## Artwork to make
 
