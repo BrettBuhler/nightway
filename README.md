@@ -33,7 +33,7 @@ Every word is in `src/content.ts`. Four places hold it:
 - Real 3D in three.js, seen from a virtual drone. Surfaces are photo-scanned; vehicles, buildings and weather are made in code
 - Street lamps, headlights, moon and sun are real lights with shadows. Rain wets the road, fills puddles and rings them. Snow settles on whatever faces up
 - Trees are stacks of slices cut from scanned models, so they keep their depth and sway
-- The lens adds glow, motion blur and grain. It softens the picture if a machine can't keep up
+- The lens adds glow, motion blur and grain. If a machine can't keep up, the street is drawn a little smaller and sharpened, then at a steady half rate. Copy always stays sharp
 - Rest the mouse on a sign and it lifts off, straightens and comes to the middle while the street goes out of focus. Moving away or scrolling puts it back
 - With reduced motion on, the page only redraws when you scroll. With no graphics, the copy reads as a normal page
 
@@ -44,6 +44,7 @@ Files:
 - `src/lib/road.ts`: the route
 - `src/lib/sky.ts`: light, weather and clock through the night
 - `src/lib/lift.ts`: when a sign lifts and when it goes home
+- `src/lib/pace.ts`: when to draw, and how finely, so motion stays even
 - `src/lib/materials.ts`: surfaces, and what rain and snow do to them
 - `src/lib/town.ts`: everything that stands still
 - `src/lib/vehicles.ts`: the van and traffic

@@ -51,8 +51,8 @@ class Draw {
   }
 }
 
-const loft = (s: Spec) => {
-  const A = 56, V = 120, pos: number[] = [], uv: number[] = [], index: number[] = [];
+const loft = (s: Spec, A = 44, V = 92) => {
+  const pos: number[] = [], uv: number[] = [], index: number[] = [];
   for (let j = 0; j <= V; j++) {
     const t = j / V, v = mix(t, 0.5 - 0.5 * Math.cos(Math.PI * t), 0.75), z = (v - 0.5) * s.long;
     const plan = Math.pow(Math.max(0, 1 - Math.pow(Math.abs(v * 2 - 1), s.corner)), 1 / 3.2), w = (s.wide / 2) * mix(0.72, 1, plan);
@@ -159,7 +159,7 @@ export const createVehicles = (m: Materials) => {
   const make = (s: Spec, key: string, mirrors: number, y: number) => {
     const d = new Draw(); s.draw(d);
     const [map, info] = [d.colour, d.info].map((c, i) => { const t = new T.CanvasTexture(c.canvas); t.colorSpace = i ? T.NoColorSpace : T.SRGBColorSpace; t.anisotropy = 8; return t; });
-    return { spec: s, body: loft(s), material: m.car(map, info, key), trim: trim(s, mirrors, y) };
+    return { spec: s, body: loft(s), /** A rough copy that only casts the shadow. */ shade: loft(s, 14, 26), material: m.car(map, info, key), trim: trim(s, mirrors, y) };
   };
   return { van: make(VAN, 'van', 0.235, 50), sedan: make(SEDAN, 'sedan', 0.34, 34), suv: make(SUV, 'suv', 0.3, 41), truck: make(TRUCK, 'truck', 0.29, 45) };
 };

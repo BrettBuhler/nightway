@@ -54,7 +54,7 @@ const tests = {
   'phone signs fit': async (keep) => {
     const { page, bad } = await open(keep, 390, 844, { reducedMotion: 'reduce' });
     for (const id of await page.locator('.sign').evaluateAll((a) => a.map((e) => e.id))) {
-      await page.evaluate((id) => scrollTo(0, parseFloat(document.getElementById(id).style.top) - innerHeight / 2), id);
+      await page.evaluate((id) => scrollTo(0, +document.getElementById(id).dataset.scroll), id);
       await page.waitForTimeout(200);
       assert(await inView(page, '#' + id), `${id} fits`);
     }
@@ -64,7 +64,7 @@ const tests = {
   'desktop signs fit': async (keep) => {
     const { page } = await open(keep, 1440, 900, { reducedMotion: 'reduce' });
     for (const id of await page.locator('.sign').evaluateAll((a) => a.map((e) => e.id))) {
-      await page.evaluate((id) => scrollTo(0, parseFloat(document.getElementById(id).style.top) - innerHeight / 2), id);
+      await page.evaluate((id) => scrollTo(0, +document.getElementById(id).dataset.scroll), id);
       await page.waitForTimeout(200);
       assert(await inView(page, '#' + id), `${id} fits`);
     }
@@ -85,8 +85,20 @@ tests['readable without graphics'] = async (keep) => {
   await page.waitForSelector('main.failed');
   assert(await page.locator('h1').isVisible() && await page.locator('#prices').isVisible() && await page.locator('.curtain').count() === 0);
 };
+tests['signs move only with the street, never with the raw scrollbar'] = async (keep) => {
+  const { page } = await open(keep, 1440, 900); await page.evaluate(() => scrollTo(0, +document.getElementById('how').dataset.scroll)); await page.waitForTimeout(1800);
+  const jump = await page.evaluate(() => { const e = document.getElementById('how'), a = e.getBoundingClientRect().y; scrollBy(0, 90); return Math.abs(e.getBoundingClientRect().y - a); });
+  assert(jump < 0.5, `moved ${jump}px before the street did`);
+};
+tests['nothing is drawn behind the booking page'] = async (keep) => {
+  const { page } = await open(keep, 1440, 900);
+  await page.evaluate(() => { window.draws = 0; const p = WebGL2RenderingContext.prototype, d = p.drawElements; p.drawElements = function (...a) { window.draws++; return d.apply(this, a); }; });
+  await page.waitForTimeout(500); assert(await page.evaluate(() => window.draws) > 0, 'the street is drawn when it shows');
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight)); await page.waitForTimeout(3500);
+  const n = await page.evaluate(() => window.draws); await page.waitForTimeout(600); assert.equal(await page.evaluate(() => window.draws), n);
+};
 // --- Copy that lifts to the middle of the screen on hover.
-const visit = async (page, id) => { await page.mouse.move(5, 300); await page.evaluate((id) => scrollTo(0, id === 'intro' ? 0 : parseFloat(document.getElementById(id).style.top) - innerHeight / 2), id); await page.waitForTimeout(1500); };
+const visit = async (page, id) => { await page.mouse.move(5, 300); await page.evaluate((id) => scrollTo(0, id === 'intro' ? 0 : +document.getElementById(id).dataset.scroll), id); await page.waitForTimeout(1500); };
 const box = (page, id) => page.locator('#' + id).evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width }; });
 const lifted = (page, id, yes = true) => page.waitForFunction(([id, yes]) => (+document.getElementById(id).style.getPropertyValue('--k') === (yes ? 1 : 0)), [id, yes], { timeout: 6000 }).catch(() => { throw new Error(`${id} should ${yes ? 'lift' : 'be home'}`); });
 const hover = async (page, id) => { const b = await box(page, id); await page.mouse.move(b.x - 8, b.y); await page.mouse.move(b.x, b.y, { steps: 4 }); return b; };

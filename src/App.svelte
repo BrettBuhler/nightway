@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { gsap } from 'gsap';
-  import { ScrollTrigger } from 'gsap/ScrollTrigger';
   import Morning from './Morning.svelte';
   import { book, name, nav, paint, stops, track, type Stop } from './content';
   import { createLift, type Spots } from './lib/lift';
+  import { createPace } from './lib/pace';
   import { LIFTED, PANEL } from './lib/road';
-  import { createScene } from './lib/scene';
+  import { createScene, SHARP } from './lib/scene';
   import { clock } from './lib/sky';
 
   type Scene = Awaited<ReturnType<typeof createScene>>;
@@ -15,6 +15,7 @@
   let calm = false;
   let route = $state(14000);
   let tops = $state<number[]>(stops.map(() => 0));
+  let boxes = stops.map(() => ({ w: 0, h: 0 }));
   let time = $state('9:52 PM');
   let moved = $state(false);
   let day = $state(false);
@@ -51,56 +52,64 @@
   };
 
   onMount(() => {
-    gsap.registerPlugin(ScrollTrigger);
     calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const trip = { p: 0 };
     let stop = () => {}, gone = false;
 
     (async () => {
       await document.fonts.load("900 80px 'Overpass Variable'", 'ASLEEP');
       const s = (scene = await createScene(canvas, calm));
       if (gone) return;
+      const pace = createPace(s);
+      const weigh = () => signs.forEach((e, i) => (boxes[i] = { w: e.offsetWidth / SHARP, h: e.offsetHeight / SHARP }));
       const measure = async () => {
         narrow = s.narrow();
         route = s.pixels();
-        tops = stops.map((q) => s.scrollFor(spot(q)) + innerHeight / 2);
+        tops = stops.map((q) => Math.round(s.scrollFor(spot(q))));
         await tick();
-        ScrollTrigger.refresh();
+        weigh();
       };
       await measure();
-      const drive = gsap.to(trip, { p: 1, ease: 'none', scrollTrigger: { start: 0, end: () => route, scrub: calm ? true : 0.7, invalidateOnRefresh: true } });
+      // The van follows the scrollbar like a weight on a spring, so speed never jumps, even with a clicky mouse wheel.
+      let p = Math.min(1, scrollY / route), pull = 0;
+      const follow = (dt: number) => {
+        const to = Math.min(1, Math.max(0, scrollY / route)); if (calm) return void (p = to);
+        const k = 2 / 0.24, x = k * dt, e = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x), gap = p - to, push = (pull + k * gap) * dt;
+        pull = (pull - k * push) * e; p = to + (gap + push) * e; if (Math.abs(p - to) < 1e-7) { p = to; pull = 0; }
+      };
       const spots: (Spots | null)[] = stops.map(() => null);
       const up = (lift = createLift({ count: stops.length, calm, allowed: () => ready && !narrow, spots: (i) => spots[i], sign: (i) => signs[i], changed: (i) => (lifted = i) }));
-      const frame = (t: number, dt: number) => {
-        s.draw(trip.p, t, Math.min(dt / 1000, 0.05), up.focus.k, up.state.flatMap(({ k }, i) => (k > 0 ? [[stops[i].s, Math.min(1, k * 40)]] : [])).concat([[0, 0], [0, 0]]).slice(0, 2).flat());
-        time = clock(trip.p);
-        moved = trip.p > 0.004;
-        day = trip.p > 0.885;
-        ready = true;
-        // Signs stay in the page, so links and the keyboard work. Each is nudged to match the town.
-        const y0 = scrollY, h = innerHeight;
+      const watch = new ResizeObserver(weigh); signs.forEach((e) => watch.observe(e));
+      // Write to the page only when something changed: every write costs the browser work.
+      const old = stops.map(() => ({ css: '', k: -1, fade: '', z: '', shine: '', seen: false }));
+      let t = 0, y0 = -1, next = 0;
+      const frame = (now: number) => {
+        next = requestAnimationFrame(frame);
+        if (scrollY >= route + innerHeight && p > 0.9999) return; // the booking page covers the street
+        const still = scrollY === y0 && Math.abs(p - Math.min(1, scrollY / route)) < 1e-5 && up.focus.k === 0; y0 = scrollY;
+        const dt = pace.tick(now, !still); if (!dt) return; t += dt; follow(dt);
+        s.draw(p, t, dt, up.focus.k, up.state.flatMap(({ k }, i) => (k > 0 ? [[stops[i].s, Math.min(1, k * 40)]] : [])).concat([[0, 0], [0, 0]]).slice(0, 2).flat());
+        time = clock(p); moved = p > 0.004; day = p > 0.885; ready = true;
         stops.forEach((q, i) => {
-          const top = tops[i] - y0, { k, fade } = up.state[i], t = s.place(q, spot(q), signs[i], top, k, up.tilt), style = signs[i].style;
-          spots[i] = t?.spots ?? null;
-          signs[i].style.visibility = t || Math.abs(top - h / 2) < h ? 'visible' : '';
-          if (t) style.transform = t.css;
-          const n = Math.min(1, Math.max(0, k));
-          style.setProperty('--k', String(n)); style.setProperty('--lag', String(calm ? 0 : Math.sin(Math.PI * n))); if (n) style.setProperty('--shine', `${50 - up.tilt.x * 420}% ${20 - up.tilt.y * 420}%`);
-          style.opacity = String(fade * (lifted >= 0 && lifted !== i ? 1 - 0.75 * up.focus.k * (1 - Math.min(1, k)) : 1));
-          style.zIndex = i === lifted ? '3' : k > 0.001 ? '2' : '';
+          const { k, fade } = up.state[i], at = s.place(q, spot(q), boxes[i], k, up.tilt), style = signs[i].style, was = old[i], n = Math.min(1, Math.max(0, k));
+          spots[i] = at?.spots ?? null;
+          if (was.seen !== !!at) { was.seen = !!at; style.visibility = at ? 'visible' : ''; }
+          if (at && at.css !== was.css) style.transform = was.css = at.css;
+          if (n !== was.k) { was.k = n; style.setProperty('--k', String(n)); style.setProperty('--lag', String(calm ? 0 : Math.sin(Math.PI * n))); }
+          const shine = n ? `${(50 - up.tilt.x * 420).toFixed(1)}% ${(20 - up.tilt.y * 420).toFixed(1)}%` : was.shine; if (shine !== was.shine) style.setProperty('--shine', (was.shine = shine));
+          const see = (fade * (lifted >= 0 && lifted !== i ? 1 - 0.75 * up.focus.k * (1 - n) : 1)).toFixed(3); if (see !== was.fade) style.opacity = was.fade = see;
+          const z = i === lifted ? '3' : k > 0.001 ? '2' : ''; if (z !== was.z) style.zIndex = was.z = z;
         });
       };
       const resize = () => { up.close(); s.resize(); measure(); };
       addEventListener('resize', resize);
-      gsap.ticker.add(frame);
-      stop = () => { up.stop(); gsap.ticker.remove(frame); removeEventListener('resize', resize); drive.scrollTrigger?.kill(); drive.kill(); };
+      next = requestAnimationFrame(frame);
+      stop = () => { up.stop(); cancelAnimationFrame(next); removeEventListener('resize', resize); watch.disconnect(); };
     })().catch((e) => { console.error(e); failed = true; });
     return () => { gone = true; stop(); };
   });
 </script>
 
 <canvas bind:this={canvas} aria-hidden="true"></canvas>
-<div class="shade" aria-hidden="true"></div>
 
 <header class={{ day }}>
   <a class="name" href="#top" onclick={(e) => { if (failed) return; e.preventDefault(); scrollTo({ top: 0, behavior: 'instant' }); }}>{name}</a>
@@ -114,7 +123,7 @@
 <main id="top" data-ready={ready} class={{ failed, narrow }} style:height={failed ? 'auto' : `calc(${route}px + 100vh)`}>
   <h1>{paint[0].lines.join(' ').toLowerCase().replace(/(^|\. )\w/g, (c) => c.toUpperCase())}</h1>
   {#each stops as q, i (q.id)}
-    <section id={q.id} tabindex="-1" class={['sign', q.kind, { over: narrow || q.side === 0, roof: !narrow && q.side !== 0 }]} style:--wide="{PANEL.wide}px" style:--len="{PANEL.len}px" style:--side="{LIFTED.side}px" style:--edge="{LIFTED.edge}px" style:top="{tops[i]}px" bind:this={signs[i]}>
+    <section id={q.id} tabindex="-1" class="sign" data-scroll={tops[i]} bind:this={signs[i]}><div class={['card', q.kind, { over: narrow || q.side === 0, roof: !narrow && q.side !== 0 }]} style:--wide="{PANEL.wide}px" style:--len="{PANEL.len}px" style:--side="{LIFTED.side}px" style:--edge="{LIFTED.edge}px">
       {#if q.kind === 'quote'}
         <blockquote>{q.title}</blockquote>
         <p>{q.body}</p>
@@ -131,7 +140,7 @@
           <p class="answer" role="status">{answer}</p>
         </form>
       {/if}
-    </section>
+    </div></section>
   {/each}
 </main>
 
@@ -141,7 +150,6 @@
 
 <style>
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
-  .shade { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 55%, transparent 50%, #0a102880 120%); }
   a { color: inherit; }
 
   header { position: fixed; inset: 0 0 auto; z-index: 4; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 16px 32px 34px; background: linear-gradient(#0a1028f2 30%, #0a102800); transition: color 0.6s; }
@@ -160,7 +168,8 @@
   h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
   /* Roof copy: sized in town units, then scaled with the town. */
-  .sign { position: absolute; left: 0; width: 300px; visibility: hidden; outline: 0; z-index: 1; transform-origin: 0 0; }
+  .sign { position: fixed; left: 0; top: 0; visibility: hidden; outline: 0; z-index: 1; transform-origin: 0 0; will-change: transform; }
+  .card { position: relative; width: 300px; zoom: 2; }
   .sign h2 { font-weight: 900; font-size: 42px; line-height: 0.98; letter-spacing: -0.02em; text-wrap: balance; }
   .sign p { font-size: 18.5px; line-height: 1.42; font-weight: 500; margin-top: 14px; }
   .sign .label { margin: 0 0 8px; color: #ffb347; font-weight: 800; font-size: 19px; }
@@ -184,10 +193,10 @@
     border: 0; box-shadow: inset 0 0 0 1px #d98a7a55, inset 0 -40px 60px #2a060655, 0 calc(var(--k, 0) * 46px) calc(var(--k, 0) * 80px) #000b; }
   .roof { --grit: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 .9 0 0 0 -.1'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23g)' opacity='.5'/%3E%3C/svg%3E"); }
   /* In flight, each line trails the one above it a little. */
-  .sign > * { translate: 0 calc(var(--lag, 0) * 5px); }
-  .sign > :nth-child(2) { translate: 0 calc(var(--lag, 0) * 13px); }
-  .sign > :nth-child(3) { translate: 0 calc(var(--lag, 0) * 22px); }
-  .sign > :nth-child(4) { translate: 0 calc(var(--lag, 0) * 30px); }
+  .card > * { translate: 0 calc(var(--lag, 0) * 5px); }
+  .card > :nth-child(2) { translate: 0 calc(var(--lag, 0) * 13px); }
+  .card > :nth-child(3) { translate: 0 calc(var(--lag, 0) * 22px); }
+  .card > :nth-child(4) { translate: 0 calc(var(--lag, 0) * 30px); }
 
   /* Signs over the road. */
   .over { width: 410px; background: radial-gradient(70% 120% at var(--shine, 50% 0%), #2f9c7a77, transparent), #0b5f47; color: #fff; border: 4px solid #fff; border-radius: 16px; box-shadow: 0 0 0 5px #0b5f47, 0 34px 50px #0009; padding: 22px 26px 18px; }
@@ -195,7 +204,7 @@
   .price .label { color: #fff; font-size: 34px; font-weight: 900; margin: 0; line-height: 1; align-self: center; }
   .price h2 { font-size: 74px; line-height: 0.8; margin-top: 9px; }
   .price p:last-child { grid-column: 1 / -1; }
-  .narrow .over { width: min(86vw, 420px); transform-origin: 50% 50%; }
+  .narrow .over { width: min(86vw, 420px); }
   .narrow .price .label { font-size: 28px; }
   .narrow .price h2 { font-size: 62px; }
   .narrow .quote { background: #a3352f; box-shadow: 0 0 0 5px #a3352f, 0 34px 50px #0006; }
@@ -214,7 +223,8 @@
   /* No graphics: the copy still reads as a normal page. */
   .failed { padding: 120px 24px 60px; max-width: 640px; margin: auto; }
   .failed h1 { position: static; width: auto; height: auto; clip-path: none; font-size: 64px; line-height: 1; }
-  .failed .sign { position: static; visibility: visible; width: auto; margin-top: 48px; }
+  .failed .sign { position: static; visibility: visible; margin-top: 48px; }
+  .failed .card { width: auto; zoom: 1; }
 
   @media (max-width: 760px) {
     header { grid-template-columns: 1fr auto; padding: 12px 16px 42px; background: linear-gradient(#0a1028 66%, #0a102800); }

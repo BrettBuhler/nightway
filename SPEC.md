@@ -63,7 +63,7 @@ Three details sell it: rain streaks that show only inside the light, windows swi
 |---|---|
 | Svelte 5 with Vite | Small output, and good at tying numbers to the page |
 | three.js | Real 3D light, shadows and reflective surfaces |
-| GSAP ScrollTrigger | One timeline from 0 to 1 drives the clock, van, camera and light |
+| GSAP | Signs lifting and landing. The drive itself follows the scrollbar with a small spring in `App.svelte` |
 | SVG, drawn in Figma or Affinity | Buildings, trees and cars, turned into image sheets |
 | HTML for all real text | Stays sharp and readable by screen readers |
 

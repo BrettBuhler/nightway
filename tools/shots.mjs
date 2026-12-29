@@ -20,7 +20,7 @@ await Promise.all(list.map(async ([name, w, h, at]) => {
     if (at[0] === '#') return scrollTo(0, +at.slice(1) * drive);
     if (at[0] === '@') return scrollTo(0, ((+at.slice(1) - 330) / 14610) * drive - innerHeight * 0.235);
     const el = document.getElementById(at);
-    scrollTo(0, at === 'book' ? el.getBoundingClientRect().top + scrollY : parseFloat(el.style.top) - innerHeight / 2);
+    scrollTo(0, at === 'book' ? el.getBoundingClientRect().top + scrollY : +el.dataset.scroll);
   }, at);
   await page.waitForTimeout(+(process.env.SETTLE ?? 4500));
   await page.screenshot({ path: `shots/${name}.png` });
