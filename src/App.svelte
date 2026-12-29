@@ -19,6 +19,7 @@
   let time = $state('9:52 PM');
   let moved = $state(false);
   let day = $state(false);
+  let solid = $state(false);
   let narrow = $state(false);
   let failed = $state(false);
   let ready = $state(false);
@@ -84,6 +85,7 @@
       let t = 0, y0 = -1, next = 0;
       const frame = (now: number) => {
         next = requestAnimationFrame(frame);
+        solid = scrollY >= route + innerHeight - 64; // the booking page has slid under the menu bar
         if (scrollY >= route + innerHeight && p > 0.9999) return; // the booking page covers the street
         const still = scrollY === y0 && Math.abs(p - Math.min(1, scrollY / route)) < 1e-5 && up.focus.k === 0; y0 = scrollY;
         const dt = pace.tick(now, !still); if (!dt) return; t += dt; follow(dt);
@@ -111,7 +113,7 @@
 
 <canvas bind:this={canvas} aria-hidden="true"></canvas>
 
-<header class={{ day }}>
+<header class={{ day, solid }}>
   <a class="name" href="#top" onclick={(e) => { if (failed) return; e.preventDefault(); scrollTo({ top: 0, behavior: 'instant' }); }}>{name}</a>
   <nav>
     {#each nav as n}<a class="wide" href="#{n.to}" onclick={(e) => go(e, n.to)}>{n.text}</a>{/each}
@@ -154,6 +156,8 @@
 
   header { position: fixed; inset: 0 0 auto; z-index: 4; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 16px 32px 34px; background: linear-gradient(#0a1028f2 30%, #0a102800); transition: color 0.6s; }
   header.day { background: linear-gradient(#fce9d4 35%, #fce9d400); color: #0e1733; }
+  /* Over the booking page, a fade would let the text underneath show through. */
+  header.solid, header.day.solid { background: #fce9d4; color: #0e1733; padding-bottom: 16px; }
   .name { font-weight: 900; font-size: 26px; letter-spacing: -0.02em; text-decoration: none; }
   nav { display: flex; gap: 30px; align-items: center; font-weight: 700; font-size: 17px; }
   nav a { text-decoration: none; }
@@ -229,6 +233,7 @@
   @media (max-width: 760px) {
     header { grid-template-columns: 1fr auto; padding: 12px 16px 42px; background: linear-gradient(#0a1028 66%, #0a102800); }
     header.day { background: linear-gradient(#fce9d4 66%, #fce9d400); }
+    header.solid, header.day.solid { padding-bottom: 28px; }
     .wide { display: none; }
     nav { order: 3; font-size: 15px; }
     nav .cta { padding: 9px 13px 6px; }

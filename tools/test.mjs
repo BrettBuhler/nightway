@@ -97,6 +97,18 @@ tests['nothing is drawn behind the booking page'] = async (keep) => {
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight)); await page.waitForTimeout(3500);
   const n = await page.evaluate(() => window.draws); await page.waitForTimeout(600); assert.equal(await page.evaluate(() => window.draws), n);
 };
+for (const [w, h] of [[1440, 900], [390, 844]]) tests[`menu bar is solid over the booking page and fades over the street, ${w} wide`] = async (keep) => {
+  const { page } = await open(keep, w, h), look = () => page.locator('header').evaluate((e) => { const s = getComputedStyle(e); return { image: s.backgroundImage, colour: s.backgroundColor }; });
+  assert.match((await look()).image, /gradient/);
+  await page.evaluate(() => scrollTo(0, document.getElementById('book').getBoundingClientRect().top + scrollY + 120)); await page.waitForTimeout(2500);
+  assert.deepEqual(await look(), { image: 'none', colour: 'rgb(252, 233, 212)' });
+  // It must not flip back and forth at any point where the two meet.
+  for (let y = 100; y >= 50; y -= 5) {
+    const flips = await page.evaluate((y) => new Promise((done) => { scrollTo(0, document.getElementById('book').getBoundingClientRect().top + scrollY - y); const seen = []; const f = () => { seen.push(document.querySelector('header').classList.contains('solid')); seen.length < 16 ? requestAnimationFrame(f) : done(new Set(seen.slice(6)).size); }; f(); }), y);
+    assert.equal(flips, 1, `flickers ${y}px from the top`);
+  }
+  await page.evaluate(() => scrollBy(0, -innerHeight)); await page.waitForTimeout(1500); assert.match((await look()).image, /gradient/);
+};
 // --- Copy that lifts to the middle of the screen on hover.
 const visit = async (page, id) => { await page.mouse.move(5, 300); await page.evaluate((id) => scrollTo(0, id === 'intro' ? 0 : +document.getElementById(id).dataset.scroll), id); await page.waitForTimeout(1500); };
 const box = (page, id) => page.locator('#' + id).evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width }; });
