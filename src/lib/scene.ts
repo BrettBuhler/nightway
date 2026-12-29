@@ -1,8 +1,9 @@
 import { Container, Geometry, Graphics, Mesh, RenderTexture, Shader, Sprite, Texture, UniformGroup, WebGLRenderer } from 'pixi.js';
-import { LENGTH, ROAD, START, at, centre, lean, random } from './road';
+import { stops } from '../content';
+import { GANTRY, HOUSE, LENGTH, RIVER, ROAD, START, at, centre, lean, random } from './road';
 import { sky } from './sky';
 import { screenFragment, screenVertex } from './shaders';
-import { buildGround, buildTown, buildVan, solidUniforms } from './town';
+import { BAYS, buildGround, buildTown, buildVan, solidUniforms } from './town';
 
 const paintTexture = (w: number, h: number, draw: (c: CanvasRenderingContext2D) => void) => {
   const el = document.createElement('canvas');
@@ -45,6 +46,14 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
   // 1. Ground in full daylight colour.
   const ground = new Container();
   strips.forEach((s) => ground.addChild(s.view));
+  const parcels = BAYS.flatMap((s, b) => Array.from({ length: 4 }, (_, i) => {
+    const g = new Graphics(), wide = 20 + ((i * 7 + b * 5) % 12);
+    g.roundRect(-wide / 2, -13, wide, 26, 3).fill([0xc98b4e, 0xd9a866, 0xb87a45, 0xe5484d][(i + b) % 4]).rect(-2, -13, 4, 26).fill({ color: 0xf4e3bd, alpha: 0.8 });
+    ground.addChild(g);
+    return { g, s, t: i / 4 + b * 0.13 };
+  }));
+  const moon = new Graphics();
+  ground.addChild(moon);
   const van = buildVan();
   ground.addChild(van);
 
@@ -60,6 +69,11 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
   };
   const lampPools = lamps.map((l) => { const s = glow(pool, 0xffa94d, 0.62); s.position.set(l.hx, l.hy); s.scale.set(3.3); light.addChild(s); return s; });
   const spillPools = spills.map((l) => { const s = glow(pool, l.tint, 0.5); s.position.set(l.x, l.y); s.scale.set(l.size * 1.7, l.size * 1.7); light.addChild(s); return s; });
+  // Depot strip lights, the moon on the river, and a porch light.
+  const works = BAYS.flatMap((s) => [-400, -590].map((off) => { const g = glow(pool, 0xffd9a0, 0.62), o = at(s, off); g.position.set(o.x, o.y); g.scale.set(1.75, 1.35); light.addChild(g); return { g, s }; }));
+  const moonAt = at((RIVER[0] + RIVER[1]) / 2 + 30, 500);
+  const moonlight = glow(pool, 0xbfd4ff, 0.6); moonlight.position.set(moonAt.x, moonAt.y); moonlight.scale.set(3.4); light.addChild(moonlight);
+  const porchAt = at(HOUSE - 40, 340), porch = glow(pool, 0xffc46b, 0.7); porch.position.set(porchAt.x, porchAt.y); porch.scale.set(1.3); light.addChild(porch);
   const rig = new Container();
   const beams = [-1, 1].map((side) => {
     const s = glow(beam, 0xffefc4, 0.66);
@@ -80,6 +94,7 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
     uTime: { value: 0, type: 'f32' },
     uRain: { value: 1, type: 'f32' },
     uRoad: { value: ROAD, type: 'f32' },
+    uVan: { value: 0, type: 'f32' },
   });
   const screen = new Mesh({
     geometry: new Geometry({ attributes: { aPosition: { buffer: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), format: 'float32x2' } }, indexBuffer: new Uint32Array([0, 1, 2, 0, 2, 3]) }) as never,
@@ -101,6 +116,9 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
   const lens = [-1, 1].map(() => { const s = glow(pool, 0xfff3d0, 0.9); air.addChild(s); return s; });
   rain.blendMode = 'add';
   air.addChild(rain);
+  const flakes = new Graphics();
+  air.addChild(flakes);
+  const gantries = stops.filter((q) => q.side === 0);
   const stage = new Container();
   stage.addChild(screen, town, air);
 
@@ -118,7 +136,8 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
   };
   resize();
 
-  let last = 0, brake = 0, speed = 0, tilt = 0;
+  let last = 0, brake = 0, speed = 0, tilt = 0, found = 0, camX = 0, camY = 0, compact = false;
+  const lift = (x: number, y: number, up: number) => ({ x: w / 2 + (x - camX) * (1 + up) * zoom, y: h / 2 + (y - camY) * (1 + up) * zoom });
   /** p: 0 to 1 along the route. time in seconds. */
   const draw = (p: number, time: number, dt: number) => {
     const s = START + p * (LENGTH - START - 60), now = sky(p);
@@ -131,7 +150,7 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
     tilt += (angle - tilt) * (calm ? 1 : Math.min(1, dt * 9));
     const hum = calm ? 0 : Math.sin(time * 31) * 0.35;
 
-    const camX = o.x * 0.8 + centre(s + 260) * 0.2, camY = -s - (h * 0.235) / zoom;
+    camX = o.x * 0.8 + centre(s + 260) * 0.2; camY = -s - (h * 0.235) / zoom;
     for (const c of [ground, light]) { c.scale.set(zoom); c.position.set(w / 2 - camX * zoom, h / 2 - camY * zoom); }
     van.position.set(o.x + hum, o.y); van.rotation = tilt;
     rig.position.copyFrom(van.position); rig.rotation = tilt;
@@ -155,7 +174,6 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
       shadows.fill({ color: grey(a[0] * 0.44, a[1] * 0.46, a[2] * 0.56), alpha: Math.min(1, sun * 2.2) });
     }
 
-    const lift = (x: number, y: number, up: number) => ({ x: w / 2 + (x - camX) * (1 + up) * zoom, y: h / 2 + (y - camY) * (1 + up) * zoom });
     posts.clear();
     lamps.forEach((l, i) => {
       const on = near(l.s, 520);
@@ -168,12 +186,41 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
       halos[i].position.copyFrom(head); halos[i].scale.set(0.95 * zoom); halos[i].alpha = 0.5 * now.lamps * flicker;
       bulbs[i].position.copyFrom(head); bulbs[i].scale.set(0.2 * zoom); bulbs[i].alpha = now.lamps * flicker;
     });
+    if (!compact) for (const q of gantries) if (near(q.s, 200)) {
+      const a = at(q.s, -ROAD - 24), b = at(q.s, ROAD + 24), a0 = lift(a.x, a.y, 0), b0 = lift(b.x, b.y, 0), a1 = lift(a.x, a.y, GANTRY), b1 = lift(b.x, b.y, GANTRY);
+      posts.moveTo(a0.x, a0.y).lineTo(a1.x, a1.y).lineTo(b1.x, b1.y).lineTo(b0.x, b0.y);
+    }
     posts.stroke({ color: grey(0.05 + sun * 0.3, 0.07 + sun * 0.28, 0.15 + sun * 0.25), width: 5 * zoom, cap: 'round', join: 'round' });
     spillPools.forEach((q, i) => { q.visible = near(spills[i].s, 300); q.alpha = 0.55 * now.lamps * Math.min(1, now.windows * 2); });
 
+    for (const k of parcels) {
+      k.g.visible = near(k.s, 200);
+      if (!k.g.visible) continue;
+      const t = ((calm ? 0 : time * 0.16) + k.t) % 1, o = at(k.s, -690 + t * 190);
+      k.g.position.set(o.x, o.y); k.g.rotation = o.a;
+    }
+    for (const k of works) k.g.visible = near(k.s, 400);
+    moon.visible = moonlight.visible = near((RIVER[0] + RIVER[1]) / 2, 500);
+    if (moon.visible) {
+      moon.clear();
+      for (let i = -14; i <= 14; i++) {
+        const half = Math.sqrt(1 - (i / 14.6) ** 2) * 64, sway = (calm ? 0 : Math.sin(time * 1.1 + i * 0.55)) * (0.6 + Math.max(0, i + 4) * 0.42);
+        moon.roundRect(moonAt.x - half + sway, moonAt.y + i * 4.4 - 2.5, half * 2, i > 2 ? 3.5 : 5, 1.7);
+      }
+      moon.fill(0xffffff);
+      for (let i = 0; i < 26; i++) { // broken light on the water around it
+        const a = (i * 2.39996) % 6.2832, r = 92 + ((i * 53) % 190), wide = 16 + ((i * 29) % 44);
+        const sway = calm ? 0 : Math.sin(time * 0.9 + i) * 7;
+        moon.roundRect(moonAt.x + Math.cos(a) * r - wide / 2 + sway, moonAt.y + Math.sin(a) * r * 0.86, wide, 3, 1.5);
+      }
+      moon.fill({ color: 0xffffff, alpha: 0.32 });
+    }
+    porch.visible = near(HOUSE, 500); porch.alpha = 0.7 - sun * 0.55;
+    found = Math.max(0, found - dt * 0.4);
+
     const beamOn = 1 - sun * 0.85;
     beams.forEach((b) => (b.alpha = 0.56 * beamOn));
-    cab.alpha = 0.34 * beamOn;
+    cab.alpha = 0.34 * beamOn + Math.min(1, found * 1.5) * (0.35 + 0.2 * Math.sin(time * 9)); cab.scale.set(1.25 + found * 0.9);
     tails.forEach((b) => (b.alpha = (0.14 + brake * 0.26) * beamOn));
     lens.forEach((b, i) => {
       const side = i ? 30 : -30, c = Math.cos(tilt), n = Math.sin(tilt);
@@ -190,7 +237,7 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
     const su = solidUniforms.uniforms;
     su.uAmbient[0] = a[0]; su.uAmbient[1] = a[1]; su.uAmbient[2] = a[2];
     su.uSun = sun; su.uLamps = now.lamps; su.uWindows = now.windows;
-    screenUniforms.uniforms.uTime = calm ? 1.3 : time; screenUniforms.uniforms.uRain = now.rain;
+    screenUniforms.uniforms.uTime = calm ? 1.3 : time; screenUniforms.uniforms.uRain = now.rain; screenUniforms.uniforms.uVan = s;
 
     // Rain falls away from the viewer, and only shows where a lamp catches it.
     rain.clear();
@@ -206,9 +253,32 @@ export const createScene = async (canvas: HTMLCanvasElement, calm: boolean) => {
       rain.stroke({ color: 0xffd9a0, alpha: 0.26 * now.rain, width: 1.3 });
     }
 
+    flakes.clear();
+    if (!calm && now.snow > 0.02) {
+      drops.forEach((d, i) => {
+        const t = (time * 0.32 * d.k + d.t) % 1, up = 0.55 * (1 - t), drift = Math.sin(time * d.k + i) * 26;
+        const front = i % 3 !== 0, r = front ? 120 + d.v * 560 : 0;
+        const x = front ? van.x + Math.sin(tilt) * r + (d.u - 0.5) * (90 + r * 0.75) : camX + (d.u - 0.5) * (w / zoom), y = front ? van.y - r : camY + (d.v - 0.5) * (h / zoom);
+        const q = lift(x + drift, y, up);
+        flakes.circle(q.x, q.y, (1.4 + up * 5) * zoom);
+      });
+      flakes.fill({ color: 0xeaf1ff, alpha: 0.62 * now.snow });
+    }
+
     renderer.render({ container: ground, target: groundTexture, clear: true });
     renderer.render({ container: lightRoot, target: lightTexture, clear: true });
     renderer.render({ container: stage });
   };
-  return { draw, resize, pixels: () => (LENGTH - START - 60) * zoom };
+  return {
+    draw, resize,
+    /** Page scroll needed to drive the whole route. */
+    pixels: () => (LENGTH - START - 60) * zoom,
+    /** Page scroll that puts a place in the middle of the screen. */
+    scrollFor: (s: number) => Math.max(0, (s - START) * zoom - h * 0.235),
+    /** Where a place in the town is on screen right now. */
+    project: (s: number, off: number, up: number) => { const o = at(s, off); return { ...lift(o.x, o.y, up), angle: o.a, scale: zoom * (1 + up) }; },
+    /** Too narrow to see the roofs, so copy moves to signs over the road. */
+    narrow: () => (compact = w / zoom < 1380),
+    find: () => { found = 1.6; },
+  };
 };

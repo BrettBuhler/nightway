@@ -5,6 +5,15 @@ export const ROAD = 235; // half the road's width
 export const WALK = 50; // pavement width
 export const CROSSINGS = [1500, 3300, 5200, 7300, 9400];
 export const CROSS = 130; // half the width of a side street
+export const RIVER = [8130, 8760];
+export const DEPOT = { from: 3910, to: 4590 };
+export const SNOW = [9000, 9800, 11000, 11450]; // starts, settles, thins, gone
+export const HOUSE = LENGTH + 250;
+
+// Copy sits on low roofs beside the road. Prices hang over it.
+export const ROOF = { wide: 356, len: 372, up: 0.06 };
+export const GANTRY = 0.2;
+export const roofAt = (side: number) => side * (ROAD + WALK + 6 + ROOF.wide / 2);
 
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));

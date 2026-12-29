@@ -1,5 +1,6 @@
 import { Container, Geometry, Graphics, Mesh, Shader, Text, UniformGroup } from 'pixi.js';
-import { CROSS, CROSSINGS, LENGTH, ROAD, WALK, at, ramp, random } from './road';
+import { paint, stops } from '../content';
+import { CROSS, CROSSINGS, DEPOT, HOUSE, LENGTH, RIVER, ROAD, ROOF, WALK, at, ramp, random, roofAt } from './road';
 import { solidFragment, solidVertex } from './shaders';
 
 type RGB = [number, number, number];
@@ -36,6 +37,16 @@ class Solid {
   box(ps: P[], h0: number, h1: number, wall: RGB, roof: RGB) {
     ps.forEach((p, i) => this.wall(p, ps[(i + 1) % ps.length], h0, h1, shade(wall, i % 2 ? 0.86 : 1)));
     this.fan(ps, h1, roof);
+  }
+  /** Pitched roof on low walls. The ridge runs across the road's direction. */
+  gable(ps: P[], eave: number, ridge: number, wall: RGB, roof: RGB) {
+    ps.forEach((p, i) => this.wall(p, ps[(i + 1) % 4], 0, eave, shade(wall, i % 2 ? 0.86 : 1)));
+    const l = between(ps[0], ps[3], 0.5), r = between(ps[1], ps[2], 0.5);
+    const slope = (a: P, b: P, c: RGB) => {
+      const [i, j, k, m] = [this.vert(a, eave, c, 0), this.vert(b, eave, c, 0), this.vert(r, ridge, c, 0), this.vert(l, ridge, c, 0)];
+      this.index.push(i, j, k, i, k, m);
+    };
+    slope(ps[0], ps[1], shade(roof, 1.1)); slope(ps[3], ps[2], shade(roof, 0.84));
   }
   mesh(shader: Shader) {
     const buffer = new Float32Array(this.data);
@@ -96,7 +107,16 @@ export const buildTown = () => {
     for (let i = 0; i < n; i++) {
       const u = (rand() - 0.5) * wide * 0.55, v = (rand() - 0.5) * len * 0.6;
       const size = 26 + rand() * 34;
-      if (rand() < 0.3) {
+      const kind = rand();
+      if (kind < 0.22) { // water tank
+        const o = at(s + v, off + u), ring = (k: number) => Array.from({ length: 12 }, (_, j) => ({ x: o.x + Math.cos(j / 12 * 6.2832) * 24 * k, y: o.y + Math.sin(j / 12 * 6.2832) * 24 * k }));
+        ring(1).forEach((p, j, a) => b.wall(p, a[(j + 1) % 12], h, h + 0.05, rgb(0x8a5a3c)));
+        b.fan(ring(1), h + 0.05, rgb(0xa8714a)); b.fan(ring(0.5), h + 0.062, rgb(0xc08a5e));
+      } else if (kind < 0.4) { // roof garden
+        const bed = quad(s + v, off + u, size * 2, size * 1.6);
+        b.fan(bed, h, rgb(0x6b5a45)); b.fan(inset(bed, 0.88), h, rgb(0x4f8a5b));
+        for (let j = 0; j < 4; j++) { const p = between(between(bed[0], bed[1], 0.2 + rand() * 0.6), between(bed[3], bed[2], 0.2 + rand() * 0.6), 0.15 + rand() * 0.7); b.fan(Array.from({ length: 7 }, (_, q) => ({ x: p.x + Math.cos(q * 0.9) * 10, y: p.y + Math.sin(q * 0.9) * 10 })), h + 0.02, rgb(0x7aa65a)); }
+      } else if (kind < 0.6) {
         const sky = quad(s + v, off + u, size * 1.5, size);
         b.fan(inset(sky, 1.16), h, shade(roof, 0.6));
         const k = rand(), c = rgb(pick(GLOW));
@@ -119,13 +139,49 @@ export const buildTown = () => {
 
   // City at the start, thinning out to fields.
   const CITY = 10400;
-  const nearCrossing = (s: number, half: number) => CROSSINGS.some((c) => Math.abs(c - s) < half + CROSS + 12);
-  for (const side of [-1, 1]) for (let row = 0; row < 4; row++) {
+  const wet = (s: number, half: number) => s + half > RIVER[0] - 40 && s - half < RIVER[1] + 40;
+  const nearCrossing = (s: number, half: number) => wet(s, half) || CROSSINGS.some((c) => Math.abs(c - s) < half + CROSS + 12);
+
+  // Low roofs and barns that carry the copy.
+  const signs = stops.filter((q) => q.side !== 0);
+  for (const q of signs) {
+    const b = new Solid(), off = roofAt(q.side), base = quad(q.s, off, ROOF.len, ROOF.wide);
+    if (q.kind === 'quote') b.gable(quad(q.s, off, ROOF.len - 40, ROOF.wide), 0.045, ROOF.up + 0.015, rgb(0x8f2f2c), rgb(0xb8433b));
+    else {
+      const roof = rgb(q.kind === 'track' ? 0x5b6fae : q.kind === 'intro' ? 0x7a5470 : 0x5a6788);
+      b.box(base, 0, ROOF.up, shade(roof, 0.9), shade(roof, 1.45));
+      const lid = b.index.splice(b.index.length - 6);
+      base.forEach((p, i) => { const n = base[(i + 1) % 4]; for (let c = 0; c < 7; c++) b.wall(between(p, n, (c + 0.2) / 7), between(p, n, (c + 0.8) / 7), 0.012, 0.046, rgb(pick(GLOW)), 2, rand() * 0.6); });
+      b.index.push(...lid);
+      b.fan(inset(base, 0.965), ROOF.up, roof);
+    }
+    add(b, base, ROOF.up, q.s);
+  }
+  // Depot: walls only, so you can see in.
+  {
+    const b = new Solid(), m = (DEPOT.from + DEPOT.to) / 2, ps = quad(m, -500, DEPOT.to - DEPOT.from, 400), k = inset(ps, 0.97);
+    [0, 2, 3].forEach((i) => { const j = (i + 1) % 4; b.wall(ps[i], ps[j], 0, 0.07, rgb(0x6a7390)); b.wall(k[i], k[j], 0, 0.07, rgb(0xb98a55)); const ids = [ps[i], ps[j], k[j], k[i]].map((p) => b.vert(p, 0.07, rgb(0x9aa5c4), 0)); b.index.push(ids[0], ids[1], ids[2], ids[0], ids[2], ids[3]); });
+    add(b, ps, 0.07, m);
+  }
+  // The last stop.
+  {
+    const b = new Solid();
+    b.gable(quad(HOUSE, 466, 230, 250), 0.05, 0.095, rgb(0xf1e6d2), rgb(0x4f6f8f));
+    b.box(quad(HOUSE + 60, 410, 26, 26), 0.07, 0.115, rgb(0x9b4d3f), rgb(0xb8604f));
+    add(b, quad(HOUSE, 466, 230, 250), 0.07, HOUSE);
+    const shed = new Solid();
+    shed.gable(quad(HOUSE + 250, 540, 120, 120), 0.035, 0.06, rgb(0xb8433b), rgb(0x9a3a35));
+    add(shed, quad(HOUSE + 250, 540, 120, 120), 0.05, HOUSE + 250);
+  }
+  const taken = (s: number, half: number, side: number, row: number) =>
+    (row < 2 && signs.some((q) => q.side === side && Math.abs(q.s - s) < half + ROOF.len / 2 + 14)) ||
+    (side < 0 && row < 2 && s + half > DEPOT.from - 14 && s - half < DEPOT.to + 14);
+  for (const side of [-1, 1]) for (let row = 0; row < 3; row++) {
     let s = -700 - rand() * 200;
     while (s < CITY) {
       const len = 210 + rand() * 230, c = s + len / 2, edge = ROAD + WALK + 8 + row * 330;
       const thin = ramp(8200, CITY, c);
-      if (nearCrossing(c, len / 2)) { s += 40; continue; }
+      if (nearCrossing(c, len / 2) || taken(c, len / 2, side, row)) { s += 40; continue; }
       if (rand() > thin * 0.85) {
         const wide = 230 + rand() * 80, tall = (row === 0 ? 0.13 + rand() * 0.2 : 0.18 + rand() * 0.34) * (1 - thin * 0.6);
         building(c, side * (edge + wide / 2), len, wide, tall);
@@ -140,11 +196,14 @@ export const buildTown = () => {
   }
   for (let s = CITY - 700; s < LENGTH + 900; s += 60 + rand() * 90) {
     const side = rand() < 0.5 ? -1 : 1;
-    tree(s, side * (ROAD + 90 + rand() * rand() * 900), 34 + rand() * 40);
+    const off = ROAD + 90 + rand() * rand() * 900;
+    if (stops.some((q) => q.side === side && Math.abs(q.s - s) < 250 && off < 760)) continue;
+    if (side > 0 && s > LENGTH - 60 && s < LENGTH + 640 && off < 760) continue;
+    if (!wet(s, 60)) tree(s, side * off, 34 + rand() * 40);
   }
 
   let flip = 1;
-  for (let s = 130; s < 11800; s += 470) {
+  for (let s = 60; s < 11400; s += 470) {
     const p = at(s, flip * (ROAD + 14)), q = at(s, flip * (ROAD - 74));
     lamps.push({ x: p.x, y: p.y, hx: q.x, hy: q.y, s });
     flip = -flip;
@@ -180,6 +239,41 @@ export const buildGround = () => {
     strips.push({ view: g, s: s + STRIP / 2 });
   }
   // Side streets go over the pavement.
+  {
+    // River under a bridge. The road carries on across it.
+    const g = new Graphics(), [a, b] = RIVER;
+    path(g, a - 26, b + 26, -2600, 2600).fill(0x6f7d6a);
+    path(g, a, b, -2600, 2600).fill(0x4d7396);
+    path(g, a - 20, b + 20, -ROAD - WALK - 8, ROAD + WALK + 8).fill(0xcfc7b8);
+    path(g, a - 20, b + 20, -ROAD, ROAD).fill(0x565d70);
+    for (let k = a - 10; k < b + 10; k += 34) for (const side of [-1, 1]) path(g, k, k + 12, side * (ROAD + WALK - 6), side * (ROAD + WALK + 4)).fill(0x8c4a3c);
+    strips.push({ view: g, s: (a + b) / 2 });
+  }
+  {
+    // Depot floor, belts and loading bays.
+    const g = new Graphics(), m = (DEPOT.from + DEPOT.to) / 2;
+    const p = (s: number, off: number, len: number, wide: number) => g.poly(quad(s, off, len, wide).flatMap((q) => [q.x, q.y]));
+    p(m, -500, DEPOT.to - DEPOT.from, 400).fill(0xc9c2b4);
+    for (const d of BAYS) {
+      p(d, -400, 124, 230).fill(0xb3ab9c);
+      for (const e of [-62, 62]) p(d + e, -400, 5, 230).fill(0xf0c24a);
+      p(d, -600, 54, 190).fill(0x4a5064); p(d, -600, 42, 190).fill(0x353a4b);
+    }
+    strips.push({ view: g, s: m });
+    for (const d of BAYS) { const v = buildVan(), o = at(d, -405); v.position.set(o.x, o.y); v.rotation = o.a + Math.PI / 2; v.scale.set(0.92); strips.push({ view: v, s: d }); }
+  }
+  {
+    // Driveway, path and step at the last house.
+    const g = new Graphics(), p = (s: number, off: number, len: number, wide: number) => g.poly(quad(s, off, len, wide).flatMap((q) => [q.x, q.y]));
+    p(HOUSE, 505, 420, 480).fill(0x9cc48a);
+    p(HOUSE - 40, 288, 46, 110).fill(0xd8cfbd);
+    p(HOUSE - 40, 326, 76, 34).fill(0xb7a68c);
+    strips.push({ view: g, s: HOUSE });
+    const box = new Graphics();
+    box.roundRect(-15, -12, 34, 28, 3).fill({ color: 0x2a3050, alpha: 0.4 }).roundRect(-18, -15, 34, 28, 3).fill(0xc98b4e).rect(-4, -15, 6, 28).fill(0xf4e3bd);
+    const o = at(HOUSE - 40, 322); box.position.set(o.x, o.y); box.rotation = 0.12; box.label = 'parcel';
+    strips.push({ view: box, s: HOUSE });
+  }
   for (const c of CROSSINGS) {
     const o = at(c, 0);
     const g = new Graphics();
@@ -191,7 +285,7 @@ export const buildGround = () => {
   }
 
   // Lanes, leaving room for the headline and side streets.
-  const clear = (s: number) => (s < 1010 && s > 440) || CROSSINGS.some((c) => Math.abs(c - s) < CROSS + 30) || s > LENGTH - 130;
+  const clear = (s: number) => paint.some((q) => s > q.s - q.lines.length * q.size * 1.4 && s < q.s + q.size * 1.3) || CROSSINGS.some((c) => Math.abs(c - s) < CROSS + 30);
   for (let s = -1200; s < LENGTH + 1200; s += STRIP) {
     const g = new Graphics();
     for (let k = s; k < s + STRIP; k += 120) {
@@ -207,7 +301,7 @@ export const buildGround = () => {
 
   const COLOURS = [0xc4483f, 0x3f6fa0, 0xd8d3c6, 0x39404f, 0xd99a3d, 0x4f8f82, 0x8b93a3];
   for (let s = -480; s < 10200; s += 176 + (rand() < 0.35 ? 180 : 0)) for (const side of [-1, 1]) {
-    if (rand() < 0.38 || (s > 440 && s < 1010) || CROSSINGS.some((c) => Math.abs(c - s) < CROSS + 110)) continue;
+    if (rand() < 0.38 || paint.some((q) => Math.abs(s - q.s + 90) < 330) || (s > RIVER[0] - 90 && s < RIVER[1] + 90) || CROSSINGS.some((c) => Math.abs(c - s) < CROSS + 110)) continue;
     const o = at(s, side * (ROAD - 36)), g = new Graphics(), c = COLOURS[Math.floor(rand() * COLOURS.length)];
     g.roundRect(-29, -66, 66, 140, 16).fill({ color: 0x10152a, alpha: 0.5 });
     g.roundRect(-31, -70, 62, 140, 17).fill(c);
@@ -227,10 +321,12 @@ export const buildGround = () => {
     box.position.set(o.x, o.y); box.rotation = o.a;
     strips.push({ view: box, s });
   };
-  say(['ASLEEP', 'BY TEN.', 'DELIVERED', 'BY SIX.'], 890, 72);
-  say(['BEFORE', 'YOU’RE UP.'], LENGTH + 330, 78);
+  paint.forEach((q) => say(q.lines, q.s, q.size));
   return strips;
 };
+
+/** Loading bays inside the depot. */
+export const BAYS = [4040, 4250, 4460];
 
 export const buildVan = () => {
   const van = new Container(), g = new Graphics();

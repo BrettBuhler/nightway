@@ -1,3 +1,7 @@
+// Snow lies on one stretch of the route.
+const snow = `
+float snowAt(float s) { return smoothstep(9000.0, 9800.0, s) * (1.0 - smoothstep(11000.0, 11450.0, s)); }`;
+
 // Everything that stands up: buildings and trees. Height pushes points away from the
 // middle of the screen, which is what a camera looking straight down would see.
 export const solidVertex = `
@@ -11,7 +15,7 @@ void main() {
 }`;
 
 // aGlow.x: 0 = surface facing up, 1 = wall, 2 = window. aGlow.y: when a window goes dark.
-export const solidFragment = `
+export const solidFragment = `${snow}
 in vec3 vColor; in float vHeight; in vec2 vGlow; in vec2 vWorld;
 uniform vec3 uAmbient; uniform float uSun; uniform float uLamps; uniform float uWindows;
 void main() {
@@ -19,7 +23,8 @@ void main() {
   float street = exp(-vHeight * 13.0) * uLamps;
   vec3 light = uAmbient * (vGlow.x > 0.5 ? 0.62 : 0.86) + sun * (vGlow.x > 0.5 ? 0.12 : 0.42);
   if (vGlow.x > 0.5) light += vec3(1.0, 0.62, 0.28) * street * 0.62;
-  vec3 c = vColor * light;
+  vec3 base = vGlow.x < 0.5 ? mix(vColor, vec3(0.95, 0.97, 1.0) * (0.72 + 0.75 * dot(vColor, vec3(0.33))), snowAt(-vWorld.y) * 0.85) : vColor;
+  vec3 c = base * light;
   if (vGlow.x > 1.5) c = vGlow.y < uWindows ? vColor : vec3(0.32, 0.4, 0.55) * light;
   finalColor = vec4(c, 1.0);
 }`;
@@ -30,10 +35,10 @@ out vec2 vUv;
 void main() { vUv = aPosition; gl_Position = vec4(aPosition.x * 2.0 - 1.0, 1.0 - aPosition.y * 2.0, 0.0, 1.0); }`;
 
 // Ground colour times light, plus the shine of a wet road.
-export const screenFragment = `
+export const screenFragment = `${snow}
 in vec2 vUv;
 uniform sampler2D uGround; uniform sampler2D uLight;
-uniform vec2 uCam; uniform vec2 uView; uniform float uZoom; uniform float uTime; uniform float uRain; uniform float uRoad;
+uniform vec2 uCam; uniform vec2 uView; uniform float uZoom; uniform float uTime; uniform float uRain; uniform float uRoad; uniform float uVan;
 
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float noise(vec2 p) {
@@ -58,6 +63,14 @@ void main() {
   vec2 world = uCam + (vUv - 0.5) * uView / uZoom;
   float road = smoothstep(4.0, -4.0, abs(world.x - centre(-world.y)) - uRoad);
   vec3 ground = texture(uGround, vUv).rgb;
+  float cover = snowAt(-world.y), lane = world.x - centre(-world.y);
+  if (cover > 0.0) {
+    vec2 q = mat2(0.8, 0.6, -0.6, 0.8) * world;
+    float drift = noise(q * 0.007) * 0.5 + noise(world * 0.017 + 9.0) * 0.27 + noise(q * 0.041) * 0.15 + noise(world * 0.11) * 0.08;
+    float track = smoothstep(9.0, 5.0, abs(abs(lane) - 34.0)) * step(-world.y, uVan - 60.0);
+    float lying = mix(0.72 + 0.28 * smoothstep(0.25, 0.6, drift), 0.10 + 0.40 * smoothstep(0.35, 0.8, drift), road);
+    ground = mix(ground, vec3(0.88, 0.92, 1.0), cover * lying * (1.0 - track * 0.85));
+  }
   vec3 light = texture(uLight, vUv).rgb * 2.0;
 
   float wet = mix(0.3, 1.0, road) * uRain;
