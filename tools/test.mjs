@@ -3,6 +3,8 @@ import { chromium } from 'playwright-core';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 const executablePath = process.env.BROWSER_PATH ?? '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser';
+// SITE: test a hosted copy in place of the offline file.
+const SITE = process.env.SITE ?? 'file://' + resolve('dist/index.html');
 const browser = await chromium.launch({ executablePath, args: ['--disable-crash-reporter', '--disable-breakpad'] });
 const open = async (keep, width, height, extra = {}) => {
   const page = await browser.newPage({ viewport: { width, height }, ...extra });
@@ -10,8 +12,8 @@ const open = async (keep, width, height, extra = {}) => {
   const bad = [];
   page.on('pageerror', (e) => bad.push(e.message));
   page.on('console', (m) => m.type() === 'error' && bad.push(m.text()));
-  page.on('request', (r) => /^https?:/.test(r.url()) && bad.push('network: ' + r.url()));
-  await page.goto('file://' + resolve('dist/index.html'));
+  page.on('request', (r) => /^https?:/.test(r.url()) && !r.url().startsWith(SITE) && bad.push('network: ' + r.url()));
+  await page.goto(SITE);
   await page.waitForSelector('main[data-ready=true]', { state: 'attached', timeout: 60000 });
   return { page, bad };
 };
@@ -81,7 +83,7 @@ tests['readable without graphics'] = async (keep) => {
   const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
   keep(page);
   await page.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, ...a) { return k.startsWith('webgl') ? null : get.call(this, k, ...a); }; });
-  await page.goto('file://' + resolve('dist/index.html'));
+  await page.goto(SITE);
   await page.waitForSelector('main.failed');
   assert(await page.locator('h1').isVisible() && await page.locator('#prices').isVisible() && await page.locator('.curtain').count() === 0);
 };
@@ -108,6 +110,13 @@ for (const [w, h] of [[1440, 900], [390, 844]]) tests[`menu bar is solid over th
     assert.equal(flips, 1, `flickers ${y}px from the top`);
   }
   await page.evaluate(() => scrollBy(0, -innerHeight)); await page.waitForTimeout(1500); assert.match((await look()).image, /gradient/);
+};
+tests['loading screen shows at once, then clears'] = async (keep) => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } }); keep(page);
+  await page.goto(SITE, { waitUntil: 'commit' });
+  await page.waitForSelector('#curtain p', { state: 'visible' });
+  await page.waitForSelector('main[data-ready=true]', { state: 'attached' });
+  await page.waitForSelector('#curtain', { state: 'hidden', timeout: 5000 });
 };
 // --- Copy that lifts to the middle of the screen on hover.
 const visit = async (page, id) => { await page.mouse.move(5, 300); await page.evaluate((id) => scrollTo(0, id === 'intro' ? 0 : +document.getElementById(id).dataset.scroll), id); await page.waitForTimeout(1500); };

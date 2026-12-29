@@ -2,7 +2,7 @@
 
 An overnight courier site where the page is a road. Scrolling drives a van from dusk to dawn.
 
-A concept site by Brett Buhler for a fictional business. It builds to one HTML file that opens offline. No backend.
+A concept site by Brett Buhler for a fictional business. It builds to one HTML file that opens offline, or to a folder for hosting. No backend.
 
 ![Opening street](shots/open.jpg)
 
@@ -24,9 +24,22 @@ Every word is in `src/content.ts`. Four places hold it:
     npm install
     npm run dev        # work on it
     npm run build      # one offline file: dist/index.html
+    npm run build:site # separate files for hosting: site/
     npm run check      # types
     npm test           # clicks through the built page
     npm run shots      # screenshots of the build (set BROWSER_PATH if you don't use Brave)
+
+## Put it online
+
+The hosted build shows its loading screen straight away, keeps files for repeat visits, and has a link preview. It is planned for Cloudflare Pages at `nightway.brettbuhler.com`.
+
+1. In Cloudflare, create a **Pages** project from this repo. Production branch `main`, build command `npm run build:site`, output folder `site`
+2. In that project, add the custom domain `nightway.brettbuhler.com`. Do this before step 3, or the address shows an error
+3. Where the domain's DNS is managed, add a CNAME record: name `nightway`, pointing to the project's `.pages.dev` address
+
+After that, every push to `main` updates the site. `.node-version` sets the Node version it builds with, and `public/` holds the preview image, icon, 404 page and security headers. The address and description are at the top of `vite.config.ts`.
+
+To test a running copy: `SITE=http://127.0.0.1:8788/ npm test`
 
 ## How the picture works
 

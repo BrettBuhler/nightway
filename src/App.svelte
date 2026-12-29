@@ -52,6 +52,9 @@
     if (c) { (document.activeElement as HTMLElement | null)?.blur(); setTimeout(() => { lift?.close(); scene?.find(); }, lifted >= 0 ? 750 : 0); }
   };
 
+  // The loading screen is in index.html, so it shows before this script arrives.
+  $effect(() => { if (ready) document.getElementById('curtain')?.classList.add('up'); });
+
   onMount(() => {
     calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     let stop = () => {}, gone = false;
@@ -106,7 +109,7 @@
       addEventListener('resize', resize);
       next = requestAnimationFrame(frame);
       stop = () => { up.stop(); cancelAnimationFrame(next); removeEventListener('resize', resize); watch.disconnect(); };
-    })().catch((e) => { console.error(e); failed = true; });
+    })().catch((e) => { console.error(e); failed = true; document.getElementById('curtain')?.remove(); });
     return () => { gone = true; stop(); };
   });
 </script>
@@ -146,7 +149,6 @@
   {/each}
 </main>
 
-{#if !failed}<div class={['curtain', { up: ready }]} aria-hidden="true"><span></span></div>{/if}
 <p class={['hint', { off: moved || !ready }]}>Scroll to drive</p>
 <Morning />
 
@@ -217,12 +219,6 @@
   .hint { position: fixed; left: 50%; bottom: 22px; translate: -50% 0; font-weight: 700; font-size: 17px; text-shadow: 0 0 10px #0a1028, 0 0 3px #0a1028; transition: opacity 0.4s; }
   .hint.off { opacity: 0; }
 
-  /* Dashes run up the dark until the street is ready. */
-  .curtain { position: fixed; inset: 0; z-index: 3; background: #05070f; display: grid; place-items: center; pointer-events: none; transition: opacity 0.9s, visibility 0s 0.9s; }
-  .curtain.up { opacity: 0; visibility: hidden; }
-  .curtain span { width: 6px; height: 260px; background: repeating-linear-gradient(#ffb347 0 44px, transparent 44px 86px); mask: linear-gradient(transparent, #000 40% 60%, transparent); animation: dash 0.7s linear infinite; }
-  @keyframes dash { to { background-position-y: 86px; } }
-  @media (prefers-reduced-motion: reduce) { .curtain span { animation: none; } }
 
   /* No graphics: the copy still reads as a normal page. */
   .failed { padding: 120px 24px 60px; max-width: 640px; margin: auto; }
