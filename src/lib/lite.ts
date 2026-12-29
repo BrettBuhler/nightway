@@ -34,12 +34,12 @@ float corner(vec2 v) { return 0.5 * clamp((length((v - vec2(0.5, 0.45)) / vec2(0
 const vec3 NAVY = vec3(0.039, 0.063, 0.157);
 `;
 const ground = [`${common}void main() { gl_Position = vec4(vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0), 0.0, 1.0); }`, `${common}
-uniform sampler2D tA, tB, tC; uniform vec3 uGot; uniform float uFirst, uNight, uBrake, uHaze; uniform vec4 uVan; out vec4 o;
+// Each piece of road is drawn on its own, into its own rows of the screen. Choosing between pieces here, pixel by pixel, drew yellow lines at the joins on some Android phones.
+uniform sampler2D tRoad; uniform float uGot, uPiece, uNight, uBrake, uHaze; uniform vec4 uVan; out vec4 o;
 void main() {
   float s = uS + (gl_FragCoord.y - 0.5 * uRes.y) / (uZoom * LEAN), x = (gl_FragCoord.x - 0.5 * uRes.x) / uZoom + uCam;
-  float f = (s - FROM) / PIECE, i = floor(f), k = i - uFirst; vec2 q = vec2((x - centre(s)) / ACROSS + 0.5, mix(1.0 - SPARE, SPARE, f - i));
-  float got = k < 0.5 ? uGot.x : k < 1.5 ? uGot.y : uGot.z; vec3 c = got < 1.0 ? small(vec2(x, s)) : vec3(0.0);
-  if (got > 0.0) c = mix(c, k < 0.5 ? textureLod(tA, q, 0.0).rgb : k < 1.5 ? textureLod(tB, q, 0.0).rgb : textureLod(tC, q, 0.0).rgb, got);
+  vec2 q = vec2((x - centre(s)) / ACROSS + 0.5, mix(1.0 - SPARE, SPARE, (s - FROM) / PIECE - uPiece));
+  vec3 c = mix(small(vec2(x, s)), textureLod(tRoad, q, 0.0).rgb, uGot);
   c *= c; // to light
   if (uNight > 0.01) {
     vec2 d = vec2(x, s) - uVan.xy; float a = dot(d, uVan.zw) - 98.0, b = dot(d, vec2(uVan.w, -uVan.z));
@@ -99,7 +99,7 @@ export const createLite = async (canvas: HTMLCanvasElement, { calm, from }: { ca
   const use = programs.map((p) => {
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || gl.getAttachedShaders(p)!.map((s) => gl.getShaderInfoLog(s)).join('\n') || 'shader');
     const at = new Map<string, WebGLUniformLocation | null>(), u = (n: string) => { if (!at.has(n)) at.set(n, gl.getUniformLocation(p, n)); return at.get(n)!; };
-    gl.useProgram(p); ['tA', 'tB', 'tC', 'tSmall', 'tCars'].forEach((n, i) => gl.uniform1i(u(n), i)); return { p, u };
+    gl.useProgram(p); ['tRoad', 'tSmall', 'tCars'].forEach((n, i) => gl.uniform1i(u(n), i)); return { p, u };
   });
   performance.mark('shaders');
   const texture = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([14, 18, 34, 255])); return t; };
@@ -158,11 +158,16 @@ export const createLite = async (canvas: HTMLCanvasElement, { calm, from }: { ca
     car(0, o.x, vs, turn, true);
 
     gl.viewport(0, 0, canvas.width, canvas.height); gl.disable(gl.BLEND);
-    const at3 = [0, 1, 2].map((k) => slots.find((q) => q.i === low + k && q.ready)), start = (i: number) => { const { p: program, u } = use[i]; gl.useProgram(program); gl.uniform2f(u('uRes'), canvas.width, canvas.height); gl.uniform1f(u('uZoom'), zoom * (canvas.width / w)); gl.uniform1f(u('uS'), sc); gl.uniform1f(u('uCam'), cam); gl.uniform1f(u('uTime'), i ? t : calm ? 0 : time % 60); return u; };
-    [...at3.map((q) => q?.t ?? small), small, cars].forEach((q, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, q); });
-    let u = start(0); const got = at3.map((q) => (q ? (calm ? 1 : Math.min(1, (clock - q.since) * 5 + 0.01)) : 0));
-    if (probe.skip & 8) got.fill(0); gl.uniform3f(u('uGot'), got[0], got[1], got[2]); gl.uniform1f(u('uFirst'), low); gl.uniform1f(u('uNight'), probe.skip & 1 ? 0 : night); gl.uniform1f(u('uBrake'), brake); gl.uniform1f(u('uHaze'), night * 0.2 * (0.6 + now.rain + now.snow + now.mist * 0.6)); gl.uniform4f(u('uVan'), o.x, vs, ax, as);
-    gl.bindVertexArray(none); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    const start = (i: number) => { const { p: program, u } = use[i]; gl.useProgram(program); gl.uniform2f(u('uRes'), canvas.width, canvas.height); gl.uniform1f(u('uZoom'), zoom * (canvas.width / w)); gl.uniform1f(u('uS'), sc); gl.uniform1f(u('uCam'), cam); gl.uniform1f(u('uTime'), i ? t : calm ? 0 : time % 60); return u; };
+    [small, small, cars].forEach((q, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, q); });
+    let u = start(0); gl.uniform1f(u('uNight'), probe.skip & 1 ? 0 : night); gl.uniform1f(u('uBrake'), brake); gl.uniform1f(u('uHaze'), night * 0.2 * (0.6 + now.rain + now.snow + now.mist * 0.6)); gl.uniform4f(u('uVan'), o.x, vs, ax, as);
+    gl.bindVertexArray(none); gl.activeTexture(gl.TEXTURE0); gl.enable(gl.SCISSOR_TEST);
+    const row = (i: number) => (i <= low ? 0 : i > high ? canvas.height : Math.round(canvas.height / 2 + (STRIP.from + i * PIECE - sc) * LEAN * zoom * (canvas.width / w)));
+    for (let i = low; i <= high; i++) {
+      const q = slots.find((q) => q.i === i && q.ready), got = !q || probe.skip & 8 ? 0 : calm ? 1 : Math.min(1, (clock - q.since) * 5 + 0.01);
+      gl.bindTexture(gl.TEXTURE_2D, q?.t ?? small); gl.uniform1f(u('uGot'), got); gl.uniform1f(u('uPiece'), i); gl.scissor(0, row(i), canvas.width, Math.max(0, row(i + 1) - row(i))); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    gl.disable(gl.SCISSOR_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     u = start(1); gl.uniform2f(u('uSun'), sun[0], sun[1]); gl.bindVertexArray(things3); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * 12); if (!(probe.skip & 2)) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
     if (!calm && !(probe.skip & 4)) for (const [amount, snow, count] of [[now.rain, 0, RAIN], [now.snow, 1, SNOW]]) if (amount > 0.01) { u = start(2); gl.uniform4f(u('uFall'), amount, snow, 0, 0); gl.bindVertexArray(none); gl.drawArrays(gl.TRIANGLES, 0, count * 6); }
   };
